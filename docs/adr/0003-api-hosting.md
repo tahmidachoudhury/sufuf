@@ -19,7 +19,7 @@ For the demo: the API runs on the demo laptop and is exposed with a Cloudflare q
 
 Local development is described in the README (commands for macOS, Linux and Windows).
 
-For the demo, never expose the server with the development keys: anyone who has read this repository could reset the counts. Use fresh random keys, kept out of the repository and out of the chat. Start from a new database (move `sufuf.db` aside), so ids from rehearsals cannot be taken for duplicates. The server and the tunnel each keep a terminal busy, so open three.
+For the demo, never expose the server with the development keys: anyone who has read this repository could reset the counts. Use fresh random keys, kept out of the repository and out of the chat. Start from a new database (move `sufuf.db` aside), so ids from rehearsals cannot be taken for duplicates. The server, the tunnel and the engine each keep a terminal busy, so open four.
 
 Terminal 1, the API (PowerShell):
 
@@ -47,7 +47,7 @@ Terminal 2, the tunnel:
 cloudflared tunnel --url http://localhost:8000
 ```
 
-The tunnel prints an HTTPS address to give to the phone and the status page. Only the engine gets the camera key. The admin key stays on this laptop: never project terminal 1.
+The tunnel prints an HTTPS address to give to the status page. The engine runs on this laptop and posts to `http://localhost:8000`, so it does not need the tunnel, and the phone only streams its camera to the engine on the local network (#19): it never talks to the API. Venue Wi-Fi often keeps devices from reaching each other, so join the laptop to the phone's own hotspot. Only the engine gets the camera key. The admin key stays on this laptop: never project terminal 1.
 
 Terminal 3, create the masjid before the demo, pasting the admin key printed in terminal 1 (PowerShell):
 
@@ -63,6 +63,22 @@ curl -X PUT http://localhost:8000/api/v1/masjids/east-london -H "X-API-Key: <adm
 ```
 
 The same terminal resets the count between rehearsals (`POST .../reset` with the admin key). The interactive page at http://localhost:8000/docs can do both too.
+
+Terminal 4, the engine. First point `source` in `engine/config.yaml` at the phone's stream, for example `http://192.168.43.1:8080/video` from an IP camera app (the default `0` is the laptop's own webcam), and draw the doorway line once at the door with `python -m engine --calibrate`. Then start it, typing the camera key printed in terminal 1 at the prompt, so it stays out of the shell history. The engine reads it from `SUFUF_API_KEY` (PowerShell):
+
+```powershell
+$env:SUFUF_API_KEY = Read-Host "Camera key"
+python -m engine --config engine/config.yaml --debug
+```
+
+The same on macOS or Linux:
+
+```bash
+read -rsp "Camera key: " SUFUF_API_KEY && export SUFUF_API_KEY
+python -m engine --config engine/config.yaml --debug
+```
+
+`--debug` opens the window that can be projected: it shows the doorway line, the counts and each person as a silhouette, never the camera image.
 
 ## Consequences
 
