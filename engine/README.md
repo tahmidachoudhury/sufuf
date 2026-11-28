@@ -40,6 +40,16 @@ A crossing counts once a track has spent `min_frames` frames on the other side. 
 
 The tracker matches each detection to the nearest track within `max_distance` pixels. A person hidden for up to `max_missed` frames, for example behind the door frame, keeps their ID.
 
+## Accuracy test
+
+Once there is footage (#5) and a detector (#11):
+
+```
+python -m engine.accuracy --clips PATH/TO/clips --markdown docs/accuracy.md
+```
+
+The clips folder holds the videos and `ground_truth.csv` (`clip,in_count,out_count,notes`). Put a `<clip name>.yaml` next to a clip to give that doorway its own counting line. The script prints predicted against true counts per clip and exits 1 if the targets (net error within 10% per clip, 5% overall) are missed. To find slow parts of the frame loop, run it under `python -m cProfile -s cumtime -m engine.accuracy ...`.
+
 ## Privacy
 
 Frames never leave the process. The debug window is local only, and nothing is written to disk.
