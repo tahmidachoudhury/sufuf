@@ -15,9 +15,13 @@ api:
   url: http://localhost:3000/api/v1
   key: ""
 
-# Filled in once ADR 0001 picks the detector.
+# Person detection (#11): YOLOv8n through ultralytics, as ADR 0001 decides.
 detector:
+  model: yolov8n.pt  # weights path; ultralytics downloads it on first run (see the README if that fails)
   confidence: 0.4
+  imgsz: 640         # inference size in pixels; 320 is faster but misses smaller people
+  every_n: 1         # detect on every Nth frame; try 2 or 3 if the PC cannot keep up
+  roi: null          # optional [x1, y1, x2, y2] crop around the doorway, as fractions of the frame
 
 # Tracking (#12), in pixels and frames. Defaults to be tuned in #16.
 tracker:

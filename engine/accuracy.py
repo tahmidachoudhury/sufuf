@@ -19,7 +19,8 @@ import sys
 from pathlib import Path
 
 from engine import config as config_mod
-from engine.__main__ import no_detector, run
+import engine.__main__ as engine_main
+from engine.__main__ import run
 
 CLIP_TARGET = 0.10
 OVERALL_TARGET = 0.05
@@ -60,9 +61,12 @@ def read_ground_truth(path):
     return rows
 
 
-def evaluate(clips_dir, default_config, detect=no_detector):
+def evaluate(clips_dir, default_config, detect=None):
+    """`detect` overrides the detector for every clip; by default each clip's config builds one,
+    and clips with the same detector settings share it so the model loads once."""
     clips_dir = Path(clips_dir)
     results = []
+    detectors = {}
     for clip, true_in, true_out in read_ground_truth(clips_dir / "ground_truth.csv"):
         path = clips_dir / clip
         if not path.is_file():
@@ -70,7 +74,13 @@ def evaluate(clips_dir, default_config, detect=no_detector):
         own = path.with_suffix(".yaml")
         try:
             cfg = config_mod.load(own) if own.exists() else default_config
-            counts = run(dataclasses.replace(cfg, source=str(path)), detect=detect).counts
+            clip_detect = detect
+            if clip_detect is None:
+                key = repr(sorted((k, v) for k, v in cfg.detector.items() if k != "every_n"))
+                if key not in detectors:
+                    detectors[key] = engine_main.load_detector(cfg.detector)
+                clip_detect = detectors[key]
+            counts = run(dataclasses.replace(cfg, source=str(path)), detect=clip_detect).counts
         except (RuntimeError, ValueError, TypeError, OSError) as e:
             raise RuntimeError(f"{clip}: {e}") from e
         results.append(ClipResult(clip, true_in, true_out, counts["in"], counts["out"]))

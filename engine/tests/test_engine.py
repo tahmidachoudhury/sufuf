@@ -3,7 +3,7 @@ import numpy as np
 import pytest
 
 from engine import config, source
-from engine.__main__ import run
+from engine.__main__ import no_detector, run
 from engine.overlay import draw
 
 CONFIG = """
@@ -160,7 +160,7 @@ def test_backoff_is_capped(monkeypatch):
 def test_runs_a_clip_to_the_end(tmp_path):
     clip = make_clip(tmp_path / "clip.avi", frames=20)
     cfg = config.load(write_config(tmp_path, source_value=str(clip)))
-    assert run(cfg).frames == 20
+    assert run(cfg, detect=no_detector).frames == 20
 
 
 def make_vertical_clip(path, ys, size=(160, 240)):

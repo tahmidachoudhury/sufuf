@@ -1,11 +1,11 @@
 # Counting engine
 
-Reads a doorway video feed, follows each person across frames and counts them in and out as they cross a line drawn across the doorway. Person detection (#11) is not in yet, so on real video it sees nobody and counts nothing. Everything after detection works and is tested.
+Reads a doorway video feed, detects and follows each person across frames, and counts them in and out as they cross a line drawn across the doorway.
 
 The frame loop in `__main__.py` runs:
 
 1. `source.py` reads a frame from a webcam, a file or a stream (#10).
-2. `detect(frame)` returns person boxes. It is a placeholder until #11.
+2. `detector.py` finds people with YOLOv8n through `ultralytics`, as ADR 0001 decides (#11).
 3. `tracker.py` gives each person a stable ID and keeps a short trail of positions (#12).
 4. `counter.py` turns tracks that cross the counting line into `in` and `out` events (#14). Each event goes to the `on_event` callback, which is where the API client (#15) hooks in.
 
@@ -19,7 +19,15 @@ python -m venv .venv
 pip install -r engine/requirements.txt
 ```
 
+The requirements pull in the CPU-only build of PyTorch, which is still a few hundred MB.
+
 If pip fails with `CERTIFICATE_VERIFY_FAILED` on Windows, add `--use-feature=truststore` so it uses the Windows certificate store.
+
+The YOLOv8n weights (`yolov8n.pt`, 6 MB) download into the working directory on first run, and git ignores them. If that download fails with the same certificate error, fetch the file yourself:
+
+```
+curl -L -o yolov8n.pt https://github.com/ultralytics/assets/releases/download/v8.4.0/yolov8n.pt
+```
 
 ## Run
 
@@ -32,6 +40,20 @@ python -m engine --config engine/config.yaml --debug   # local window with the o
 
 Set the API key in the `SUFUF_API_KEY` environment variable rather than in the file.
 
+## Detection and speed
+
+The `detector` section of `config.yaml` sets the confidence threshold and three ways to trade accuracy for speed: `imgsz` (inference size), `every_n` (detect on every Nth frame; skipped frames are shown but not tracked or counted) and `roi` (crop to a box around the doorway). Only the person class is detected. `--debug` logs the frame rate once a second.
+
+Measured on an Intel Core Ultra 9 288V laptop CPU over OpenCV's `vtest.avi` sample, resized to 640x480:
+
+| Setting | Detector FPS | p95 per frame |
+|---|---|---|
+| `imgsz: 640` (default) | 21 | 53 ms |
+| `imgsz: 320` | 45 | 25 ms |
+| `imgsz: 640` with `roi` on the middle half | 23 | 49 ms |
+
+The whole engine (detection, tracking and counting) ran the clip at about 19 FPS with the defaults, above the 15 FPS target in ADR 0001. If a PC falls short, set `roi` around the doorway first, then try `imgsz: 320` or `every_n: 2`.
+
 ## How counting works
 
 The counting line is two points in `config.yaml`, in coordinates from 0 to 1, plus which side is inside. Left and right are as seen on screen looking from the first point to the second, so for a line drawn left to right, `left` is the upper side.
@@ -42,7 +64,7 @@ The tracker matches each detection to the nearest track within `max_distance` pi
 
 ## Accuracy test
 
-Once there is footage (#5) and a detector (#11):
+Once there is footage (#5):
 
 ```
 python -m engine.accuracy --clips PATH/TO/clips --markdown docs/accuracy.md
@@ -60,4 +82,4 @@ Frames never leave the process. The debug window is local only, and nothing is w
 python -m pytest engine
 ```
 
-The tests make their own synthetic clips, so no footage is needed.
+The tests make their own synthetic clips and use a stand-in for YOLO, so no footage is needed. One test loads the real model and is skipped unless `yolov8n.pt` is in the working directory.

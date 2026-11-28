@@ -1,4 +1,6 @@
+import engine.__main__ as engine_main
 from engine import accuracy, config
+from engine.__main__ import no_detector
 from engine.tests.test_engine import bright_blobs, make_vertical_clip, write_config
 
 
@@ -33,7 +35,7 @@ def test_per_clip_config_overrides_default(tmp_path):
 
 def test_missed_counts_fail_the_targets(tmp_path):
     clips = setup_clips(tmp_path, "up.avi,0,1,\n")
-    results = accuracy.evaluate(clips, config.load(write_config(tmp_path)))   # no detector
+    results = accuracy.evaluate(clips, config.load(write_config(tmp_path)), detect=no_detector)
     assert results[0].net_error_pct == 1.0
     assert not accuracy.passed(results)
 
@@ -71,9 +73,11 @@ def test_net_error_uses_total_crossings():
     assert accuracy.ClipResult("c", 0, 0, 1, 0).net_error_pct == 1
 
 
-def test_cli_writes_markdown_and_fails_without_a_detector(tmp_path):
+def test_cli_writes_markdown_and_fails_on_missed_counts(tmp_path, monkeypatch):
     import pytest
 
+    # The CLI builds the real detector from config; swap in one that sees nobody.
+    monkeypatch.setattr(engine_main, "load_detector", lambda _settings: no_detector)
     clips = setup_clips(tmp_path, "up.avi,0,1,\n")
     out = tmp_path / "accuracy.md"
     with pytest.raises(SystemExit) as exit_info:

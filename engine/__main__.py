@@ -24,21 +24,40 @@ class RunResult:
 
 
 def no_detector(_frame):
-    # Person detection (#11) replaces this.
+    """Sees nobody. For tests and for checking a video source without loading the model."""
     return []
 
 
-def run(cfg, debug=False, detect=no_detector, on_event=None):
+def load_detector(settings):
+    try:
+        from engine.detector import PersonDetector
+        return PersonDetector.from_config(settings)
+    except ImportError as e:
+        raise RuntimeError(f"{e}. Install the engine's packages: pip install -r engine/requirements.txt") from e
+
+
+def frame_step(settings):
+    every_n = settings.get("every_n", 1)
+    if not isinstance(every_n, int) or isinstance(every_n, bool) or every_n < 1:
+        raise ValueError("detector.every_n must be a whole number, 1 or more")
+    return every_n
+
+
+def run(cfg, debug=False, detect=None, on_event=None):
     """Process frames until the source ends or the operator quits.
 
-    `detect(frame)` returns (x1, y1, x2, y2, conf) boxes. `on_event` receives each CrossingEvent,
-    which is where the API client (#15) hooks in.
+    `detect(frame)` returns (x1, y1, x2, y2, conf) boxes; by default it is the YOLOv8n person
+    detector built from the config. `on_event` receives each CrossingEvent, which is where the
+    API client (#15) hooks in.
     """
+    every_n = frame_step(cfg.detector)
+    if detect is None:
+        detect = load_detector(cfg.detector)
     source = VideoSource(cfg.source)
     tracker = CentroidTracker(**cfg.tracker)
     counter = None
     frame_size = None
-    tracks = []
+    detections, tracks = [], []
 
     frames, fps, window_start, window_frames = 0, 0.0, time.monotonic(), 0
     try:
@@ -56,17 +75,21 @@ def run(cfg, debug=False, detect=no_detector, on_event=None):
                     # so start tracking afresh. Counts so far are kept.
                     log.info("resolution changed to %dx%d, resetting tracks", w, h)
                     tracker = CentroidTracker(**cfg.tracker)
+                    detections, tracks = [], []
                     counter.prune([])
                     counter.line = line
                 frame_size = (w, h)
 
-            detections = detect(frame)
-            tracks = tracker.update(detections)
-            counter.prune(tracker.tracks.keys())
-            for event in counter.update([(t.id, t.centre) for t in tracks],
-                                        datetime.now(timezone.utc)):
-                log.info("track %d went %s (in %d, out %d)", event.track_id, event.direction,
-                         counter.counts["in"], counter.counts["out"])
+            # With every_n > 1, skipped frames are only displayed: the tracker and counter see
+            # the detected frames as consecutive, so their frame settings count detected frames.
+            if (frames - 1) % every_n == 0:
+                detections = detect(frame)
+                tracks = tracker.update(detections)
+                counter.prune(tracker.tracks.keys())
+                for event in counter.update([(t.id, t.centre) for t in tracks],
+                                            datetime.now(timezone.utc)):
+                    log.info("track %d went %s (in %d, out %d)", event.track_id, event.direction,
+                             counter.counts["in"], counter.counts["out"])
 
             window_frames += 1
             now = time.monotonic()
