@@ -6,6 +6,7 @@ from collections import deque
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import http.client
+import ipaddress
 import json
 import logging
 import math
@@ -34,6 +35,20 @@ class EventRejectedError(EventDeliveryError):
 # are kept and retried, because they come from setup that gets fixed while the engine runs:
 # 401/403 a wrong key, 404 a masjid not registered yet, 408/429 timing.
 _MALFORMED_REQUEST = {400, 413, 422}
+# The API's limits (docs/api.md): events per request, and the length of camera_id.
+MAX_BATCH_SIZE = 500
+MAX_CAMERA_ID = 64
+# Once the engine is exiting, retry this often rather than sit out the full backoff.
+CLOSING_RETRY = 0.5
+
+
+def _is_loopback(host: str | None) -> bool:
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host or "").is_loopback
+    except ValueError:
+        return False
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,7 +63,7 @@ class EventSenderConfig:
     flush_interval: float = 1.0
     request_timeout: float = 5.0
     initial_backoff: float = 1.0
-    max_backoff: float = 30.0
+    max_backoff: float = 10.0
 
     def __post_init__(self) -> None:
         parsed_url = urlsplit(self.api_url)
@@ -58,17 +73,25 @@ class EventSenderConfig:
             raise ValueError("api_url must not include a query or fragment")
         if not self.api_key:
             raise ValueError("api_key must not be empty")
+        # A key pasted with a line break would make every request fail inside urllib.
+        # It travels in an HTTP header, so plain printable ASCII only.
+        if self.api_key != self.api_key.strip() or not (self.api_key.isascii() and self.api_key.isprintable()):
+            raise ValueError("the camera key has spaces, a line break or a curly quote in it: copy it again")
         if not self.masjid_id:
             raise ValueError("masjid_id must not be empty")
-        if not self.camera_id:
-            raise ValueError("camera_id must not be empty")
+        # The API answers 400 to a longer camera_id, and every batch would be dropped.
+        if not 1 <= len(self.camera_id) <= MAX_CAMERA_ID:
+            raise ValueError(f"camera_id must be 1 to {MAX_CAMERA_ID} characters, as the API requires")
         if (
             not isinstance(self.batch_size, int)
             or isinstance(self.batch_size, bool)
             or not math.isfinite(self.batch_size)
-            or self.batch_size < 1
+            or not 1 <= self.batch_size <= MAX_BATCH_SIZE
         ):
-            raise ValueError("batch_size must be at least 1")
+            raise ValueError(f"batch_size must be a whole number from 1 to {MAX_BATCH_SIZE}")
+        if parsed_url.scheme == "http" and not _is_loopback(parsed_url.hostname):
+            LOGGER.warning("api_url is plain http to another machine, so the camera key and the "
+                           "crossings travel unencrypted: use the tunnel's https address")
         _require_finite_positive("flush_interval", self.flush_interval)
         _require_finite_positive("request_timeout", self.request_timeout)
         _require_finite_positive("initial_backoff", self.initial_backoff)
@@ -89,7 +112,7 @@ class EventSenderConfig:
         flush_interval: float = 1.0,
         request_timeout: float = 5.0,
         initial_backoff: float = 1.0,
-        max_backoff: float = 30.0,
+        max_backoff: float = 10.0,
     ) -> EventSenderConfig:
         """Build config, allowing deployment secrets to override file values."""
 
@@ -230,17 +253,12 @@ class EventSender:
                     len(batch),
                     error,
                 )
-            except EventDeliveryError as error:
-                LOGGER.warning("Unable to send crossing events: %s", error)
-                # Sit out the whole backoff. New events notify the condition, so a plain wait
-                # would retry on every crossing. close() still ends the wait early.
-                deadline = time.monotonic() + backoff
-                with self._condition:
-                    while not self._closing:
-                        remaining = deadline - time.monotonic()
-                        if remaining <= 0:
-                            break
-                        self._condition.wait(timeout=remaining)
+            except Exception as error:  # noqa: BLE001 - a dead worker would strand the queue
+                if isinstance(error, EventDeliveryError):
+                    LOGGER.warning("Unable to send crossing events: %s", error)
+                else:
+                    LOGGER.exception("Unexpected error while sending crossing events, retrying")
+                self._sit_out(backoff)
                 backoff = min(backoff * 2, self._config.max_backoff)
                 continue
 
@@ -249,6 +267,18 @@ class EventSender:
                     self._pending.popleft()
                 self._condition.notify_all()
             backoff = self._config.initial_backoff
+
+    def _sit_out(self, backoff: float) -> None:
+        """Wait the whole backoff: new events notify the condition, so a plain wait would retry
+        on every crossing. close() ends the wait so the queue gets one more try straight away,
+        then retries every CLOSING_RETRY seconds until close() gives up, rather than in a loop."""
+        with self._condition:
+            was_closing = self._closing
+            deadline = time.monotonic() + (CLOSING_RETRY if was_closing else backoff)
+            while (remaining := deadline - time.monotonic()) > 0:
+                if self._closing and not was_closing:
+                    return
+                self._condition.wait(timeout=remaining)
 
     def _next_batch(self) -> tuple[_PendingEvent, ...] | None:
         with self._condition:
@@ -298,7 +328,7 @@ class EventSender:
         try:
             with urlopen(request, timeout=self._config.request_timeout) as response:
                 status = response.status
-                response.read()
+                answer = response.read()
         except HTTPError as error:
             detail = error.read()[:300].decode("utf-8", "replace")
             error.close()
@@ -313,6 +343,31 @@ class EventSender:
 
         if not 200 <= status < 300:
             raise EventDeliveryError(f"API returned HTTP {status}")
+        _check_receipt(answer, len(batch), self._config.masjid_id)
+
+
+def _check_receipt(answer: bytes, sent: int, masjid_id: str) -> None:
+    """Only the API's own receipt shows the events arrived: its three counts and the masjid
+    they were counted for (docs/api.md). A 200 from something else, such as a Wi-Fi login page
+    or a wrong address behind a proxy, must not empty the queue."""
+    try:
+        receipt = json.loads(answer)
+        accepted, duplicates = receipt["accepted"], receipt["duplicates"]
+        before_reset, counted_for = receipt["before_reset"], receipt["masjid_id"]
+    except (ValueError, TypeError, KeyError, AttributeError) as error:
+        raise EventDeliveryError("the answer did not come from the Sufuf API: check api.url") from error
+    counts = (accepted, duplicates, before_reset)
+    # Whole numbers only: json gives True for true, and int(True) would be 1.
+    if not all(type(n) is int and n >= 0 for n in counts) or before_reset > accepted:
+        raise EventDeliveryError("the answer did not come from the Sufuf API: check api.url")
+    if counted_for != masjid_id:
+        raise EventDeliveryError(f"the API counted the events for {counted_for!r}, not {masjid_id!r}")
+    if accepted + duplicates != sent:
+        raise EventDeliveryError(f"the API acknowledged {accepted + duplicates} of {sent} crossing events")
+    if before_reset:
+        # Kept by the API but not counted: usually this computer's clock is behind.
+        LOGGER.warning("%d crossing event(s) were stamped before the masjid's last reset and were "
+                       "not counted: check this computer's clock", before_reset)
 
 
 def _format_timestamp(timestamp: datetime | str) -> str:
