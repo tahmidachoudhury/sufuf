@@ -177,6 +177,38 @@ def test_bad_payload_is_400(client):
     assert client.put("/api/v1/masjids/y", headers=ADMIN, json={"name": "Y", "capacity": 0}).status_code == 400
 
 
+def test_a_timestamp_without_a_time_zone_is_refused(client):
+    r = post(client, ("in", "2026-06-01T14:00:00"))
+    assert r.status_code == 400
+    # A number is not a written-out time zone either: 20261128 would be a date in 1970.
+    r = client.post("/api/v1/masjids/east/events", headers=CAMERA,
+                    json={"camera_id": "door", "events": [{"direction": "in", "timestamp": 20261128}]})
+    assert r.status_code == 400
+    assert r.json()["error"] == "bad_request"
+    assert count(client) == 0
+
+
+def test_a_timestamp_beyond_the_utc_range_is_a_clean_400_and_nothing_is_kept(client):
+    # 9999-12-31 23:59:59 at UTC-1 is in the year 10000 in UTC.
+    r = post(client, ("in", "2026-11-28T12:00:00Z", "ok"), ("in", "9999-12-31T23:59:59-01:00", "far"))
+    assert r.status_code == 400
+    assert r.json()["error"] == "bad_request"
+    assert post(client, ("in", "2026-11-28T12:00:00Z", "ok")).json()["accepted"] == 1
+
+
+def test_an_unexpected_error_is_json_and_still_allows_cross_origin(db_path):
+    app = create_app(db_path, camera_key="camera-secret", admin_key="admin-secret")
+
+    @app.get("/boom")
+    def boom():
+        raise RuntimeError("boom")
+
+    r = TestClient(app, raise_server_exceptions=False).get("/boom", headers={"Origin": "https://some-masjid.org"})
+    assert r.status_code == 500
+    assert r.headers.get("access-control-allow-origin") == "*"
+    assert r.json() == {"error": "internal_error"}
+
+
 def test_a_huge_capacity_is_a_clean_400(client):
     r = client.put("/api/v1/masjids/h", headers=ADMIN, json={"name": "H", "capacity": 9223372036854775808})
     assert r.status_code == 400

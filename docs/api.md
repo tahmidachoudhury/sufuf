@@ -65,7 +65,7 @@ Camera or admin key. Sends one or more crossings (up to 500 per request).
 
 - **One event per crossing**, not a running total, so the events can be audited and replayed later.
 - **`event_id`** (recommended): one id per crossing, unique for good for that camera: a session id drawn when the engine starts, then a running number, with no track number in it. A crossing already received with the same camera and `event_id` is a duplicate and is not counted again. Without `event_id`, the duplicate check uses the camera and the timestamp, so two people crossing on the same frame would count once: send an `event_id`.
-- **Timestamps**: at least millisecond precision. Up to the microsecond is kept as sent; anything finer is cut to the microsecond.
+- **Timestamps**: ISO 8601 text that includes a time zone, for example `Z`: one without (`2026-11-28T12:30:05`), or a number, is refused with `400`, as is one that falls outside years 1 to 9999 once converted to UTC. At least millisecond precision. Up to the microsecond is kept as sent; anything finer is cut to the microsecond.
 - **Order does not matter.** The count is replayed from the crossings in time order, so crossings that arrive late or out of order still land in the right place. At the same instant, entries come before exits. It never goes below zero; an exit with nobody inside is logged and ignored.
 - **After a reset**, a crossing counts only if it both happened and reached the server after the reset. Crossings from before it are kept for the record but not counted. The reset time is the server's clock, so the camera's clock should be set correctly (network time).
 
@@ -113,7 +113,7 @@ Every error has the shape `{ "error": "<code>" }`, plus `detail` for validation 
 
 | Status and code | When |
 | --- | --- |
-| `400 bad_request` | The body is malformed: unknown direction, capacity of zero, missing field |
+| `400 bad_request` | The body is malformed: unknown direction, timestamp without a time zone, capacity of zero, missing field |
 | `401 unauthorised` | Missing or wrong key on a write route |
 | `404 masjid_not_found` | No masjid with that id |
 | `404 not_found` | No such route |
