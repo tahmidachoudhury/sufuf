@@ -1,6 +1,13 @@
 # Counting engine
 
-Reads a doorway video feed and, once detection, tracking and counting land (#11, #12, #14), counts people going in and out and sends the crossings to the API (#15). For now it is the frame loop: it reads any video source, survives the stream dropping, and shows a debug overlay.
+Reads a doorway video feed, follows each person across frames and counts them in and out as they cross a line drawn across the doorway. Person detection (#11) is not in yet, so on real video it sees nobody and counts nothing. Everything after detection works and is tested.
+
+The frame loop in `__main__.py` runs:
+
+1. `source.py` reads a frame from a webcam, a file or a stream (#10).
+2. `detect(frame)` returns person boxes. It is a placeholder until #11.
+3. `tracker.py` gives each person a stable ID and keeps a short trail of positions (#12).
+4. `counter.py` turns tracks that cross the counting line into `in` and `out` events (#14). Each event goes to the `on_event` callback, which is where the API client (#15) hooks in.
 
 ## Setup
 
@@ -25,6 +32,14 @@ python -m engine --config engine/config.yaml --debug   # local window with the o
 
 Set the API key in the `SUFUF_API_KEY` environment variable rather than in the file.
 
+## How counting works
+
+The counting line is two points in `config.yaml`, in coordinates from 0 to 1, plus which side is inside. Left and right are as seen on screen looking from the first point to the second, so for a line drawn left to right, `left` is the upper side.
+
+A crossing counts once a track has spent `min_frames` frames on the other side. Inside a band of `band_px` either side of the line a track belongs to neither side, so someone standing on the line does not flicker in and out. Someone who steps into the doorway and turns back produces nothing, or an `in` and an `out` that cancel. People walking past beyond the ends of the line are ignored.
+
+The tracker matches each detection to the nearest track within `max_distance` pixels. A person hidden for up to `max_missed` frames, for example behind the door frame, keeps their ID.
+
 ## Privacy
 
 Frames never leave the process. The debug window is local only, and nothing is written to disk.
@@ -35,4 +50,4 @@ Frames never leave the process. The debug window is local only, and nothing is w
 python -m pytest engine
 ```
 
-The tests generate their own synthetic clip, so no footage is needed.
+The tests make their own synthetic clips, so no footage is needed.

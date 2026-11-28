@@ -27,6 +27,7 @@ class Config:
     api_key: str = ""
     detector: dict = field(default_factory=dict)
     tracker: dict = field(default_factory=dict)    # CentroidTracker settings
+    counting: dict = field(default_factory=dict)   # LineCounter settings
 
 
 def parse_source(value):
@@ -51,7 +52,7 @@ def load(path):
     raw = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
     if not isinstance(raw, dict):
         raise ValueError(f"{path} must be a YAML mapping")
-    for section in ("counting_line", "api", "detector", "tracker"):
+    for section in ("counting_line", "api", "detector", "tracker", "counting"):
         if raw.get(section) is not None and not isinstance(raw[section], dict):
             raise ValueError(f"{section} in {path} must be a mapping of settings")
 
@@ -83,4 +84,5 @@ def load(path):
         api_key=os.environ.get("SUFUF_API_KEY") or api.get("key") or "",
         detector=raw.get("detector") or {},
         tracker=raw.get("tracker") or {},
+        counting=raw.get("counting") or {},
     )
