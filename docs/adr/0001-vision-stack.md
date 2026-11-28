@@ -3,7 +3,7 @@
 - Status: proposed
 - Date: 2026-11-28
 
-**TL;DR:** Detect people with YOLOv8n through `ultralytics`, track them with ByteTrack (bundled with `ultralytics`), and count a track as an entry or exit when it crosses a counting line the operator draws by hand. The target is 15 FPS or better at 640x480 on a CPU. The spike measured about 29 FPS for detection on a 4-core Xeon VM with no GPU.
+**TL;DR:** Detect people with YOLOv8n through `ultralytics` (to be added in #11), track them with the centroid tracker in `engine/tracker.py`, and count a track as an entry or exit when it crosses the counting line set in `engine/config.yaml`. The engine runs on OpenCV 5.1. The target is 15 FPS or better at 640x480 on a CPU. The spike measured about 29 FPS for detection on a 4-core Xeon VM with no GPU.
 
 ## Context
 
@@ -35,8 +35,8 @@ YOLO11n and an ONNX export run through `onnxruntime` were not benchmarked.
 
 ### Tracker
 
-- **Centroid tracker** (nearest neighbour between frames). It swaps identities when people walk close together, which is the key case at a door.
-- **ByteTrack.** Ships with `ultralytics` (`model.track(..., tracker="bytetrack.yaml")`), so there is nothing to write. A quick check on the same clip ran at about 27 FPS with tracking and about 26 FPS without, so the cost is within noise. It needs the `lap` package, which `ultralytics` installs at run time if it is missing. We pin it instead.
+- **Centroid tracker** (nearest neighbour between frames). Small, has no dependencies, and works with any detector. The plain version can swap identities when people walk close together, which happens often at a door. Matching closest pairs first and letting unmatched tracks coast on their last velocity cuts down the swaps.
+- **ByteTrack.** Ships with `ultralytics` (`model.track(..., tracker="bytetrack.yaml")`). A quick check during #2 ran at about 27 FPS with tracking and about 26 FPS without. It ties tracking to `ultralytics` and needs the `lap` package.
 - **SORT.** Similar to ByteTrack, but a separate package with nothing extra to gain.
 
 ### Counting
@@ -50,26 +50,23 @@ A virtual line across the doorway. A track counts as an entry when its side of t
 ## Decision
 
 - **Detector:** YOLOv8n through `ultralytics`, at 640x480 on every frame, person class only, confidence 0.4. It is the only option that separated people walking side by side, and the fastest on CPU.
-- **Tracker:** ByteTrack through `ultralytics` `model.track(persist=True)`.
-- **Counting:** a manually calibrated line, as recommended in #3. It is stored per install as `line.json`, for example `{"line": [[0.1562, 0.5], [0.8438, 0.5]], "inside": "right"}`. Coordinates are fractions of the frame size. `inside` is the side of the line from point 1 to point 2 as seen on screen. The engine reuses `side_of()` from the #3 spike. It tests each track's box centre against the line and counts a track at most once per crossing.
-- **Target:** 15 FPS or better at 640x480 on the demo PC's CPU. Measured on the 4-core Xeon VM with no GPU: 29.4 FPS average and 34.3 ms p95 for detection alone, and about 27 FPS with tracking. If the demo PC falls short, crop to the doorway first, then drop to 320x240.
-- **Packages** (Python 3.12):
+- **Tracker:** the centroid tracker in `engine/tracker.py` (#12). It matches each detection to the nearest track within `max_distance` pixels, closest pairs first. An unmatched track, for example someone hidden by the door frame, coasts along its last velocity for up to `max_missed` frames and keeps its ID. It outputs `Track` objects, so ByteTrack can replace it behind the same interface if #16 shows identity swaps.
+- **Counting:** a manually calibrated line, as recommended in #3. It is stored per install under `counting_line` in `engine/config.yaml`, for example `line: [[0.1, 0.55], [0.9, 0.55]]` with `inside: left`. Coordinates are fractions of the frame size. `inside` is the side of the line looking from the first point to the second as seen on screen, so for a line drawn left to right, `left` is the upper side. `LineCounter` in `engine/counter.py` (#14) tests each track's box centre against the line. A crossing counts once the track has spent `min_frames` frames on the new side. Inside a dead band of `band_px` either side of the line, and beyond the ends of the line, a track belongs to neither side.
+- **Target:** 15 FPS or better at 640x480 on the demo PC's CPU. Measured on the 4-core Xeon VM with no GPU: 29.4 FPS average and 34.3 ms p95 for detection alone. The centroid tracker is plain Python over a handful of tracks and was not measured separately. If the demo PC falls short, crop to the doorway first, then drop to 320x240.
+- **Packages** (Python 3.11 or later), as pinned in `engine/requirements.txt`:
 
   ```
-  --extra-index-url https://download.pytorch.org/whl/cpu
-  numpy==2.5.4
-  opencv-python==4.14.0.94
-  torch==2.15.0
-  torchvision==0.29.2
-  ultralytics==8.4.220
-  lap==0.5.14
+  numpy==2.4.6
+  opencv-python==5.1.0.95
+  PyYAML==6.0.4
   ```
 
-  The PyTorch index gives the CPU-only build. OpenCV stays on 4.x, because OpenCV 5 moved some modules (including the HOG detector) out of the main package and the spikes ran on 4.14.
+  #11 adds the detector packages (`ultralytics` and the CPU build of `torch` from the PyTorch index). OpenCV 5 moved the HOG detector out of the main package, which does not matter because HOG is not used. The #2 benchmark ran on OpenCV 4.14, but YOLOv8n inference runs in PyTorch, so the OpenCV version should make little difference to the numbers.
 
 ## Consequences
 
-- Detection and tracking are one `ultralytics` call, and counting is a few lines on top of `side_of()`.
+- Detection is one `ultralytics` call. Tracking and counting are our own small modules with no extra dependencies, already covered by tests on synthetic clips.
+- `ultralytics` depends on `opencv-python` itself. When #11 adds it, check that pip keeps OpenCV at 5.1.0.95 rather than swapping in another version.
 - The install is large. PyTorch is several hundred MB even as the CPU build, which matters for the rented box. If it becomes a problem, export YOLOv8n to ONNX and run it with `onnxruntime` or `cv2.dnn`.
 - `ultralytics` and the YOLOv8 weights are AGPL-3.0. That suits this open repo. A closed product on Sufuf would need an Ultralytics licence or a different model.
 - Each install needs a one-off manual calibration. Moving the camera means redoing it.
