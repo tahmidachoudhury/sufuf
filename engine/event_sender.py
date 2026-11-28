@@ -26,6 +26,16 @@ class EventDeliveryError(RuntimeError):
     """Raised internally when an event batch cannot be delivered."""
 
 
+class EventRejectedError(EventDeliveryError):
+    """The API refused the batch as malformed. Sending it again would fail the same way."""
+
+
+# Responses that mean the batch itself is wrong: dropped, as the API contract says. Other 4xx
+# are kept and retried, because they come from setup that gets fixed while the engine runs:
+# 401/403 a wrong key, 404 a masjid not registered yet, 408/429 timing.
+_MALFORMED_REQUEST = {400, 413, 422}
+
+
 @dataclass(frozen=True, slots=True)
 class EventSenderConfig:
     """Connection and batching settings for :class:`EventSender`."""
@@ -85,8 +95,9 @@ class EventSenderConfig:
 
         values = os.environ if environment is None else environment
         return cls(
-            api_url=values.get("SUFUF_API_URL", api_url),
-            api_key=values.get("SUFUF_API_KEY", api_key),
+            # An exported but empty variable counts as unset.
+            api_url=values.get("SUFUF_API_URL") or api_url,
+            api_key=values.get("SUFUF_API_KEY") or api_key,
             masjid_id=masjid_id,
             camera_id=camera_id,
             batch_size=batch_size,
@@ -102,9 +113,13 @@ class _PendingEvent:
     direction: str
     timestamp: str
     enqueued_at: float
+    event_id: str | None = None
 
     def as_payload(self) -> dict[str, str]:
-        return {"direction": self.direction, "timestamp": self.timestamp}
+        payload = {"direction": self.direction, "timestamp": self.timestamp}
+        if self.event_id:
+            payload["event_id"] = self.event_id
+        return payload
 
 
 class EventSender:
@@ -122,16 +137,28 @@ class EventSender:
         )
         self._worker.start()
 
-    def enqueue(self, direction: str, timestamp: datetime | str) -> None:
-        """Add a captured crossing event and return without doing network I/O."""
+    def enqueue(
+        self,
+        direction: str,
+        timestamp: datetime | str,
+        event_id: str | None = None,
+    ) -> None:
+        """Add a captured crossing event and return without doing network I/O.
+
+        ``event_id`` lets the API recognise a resent crossing as a duplicate. It must be unique
+        for this camera for good, so it should start with an id drawn when the engine starts.
+        """
 
         if direction not in {"in", "out"}:
             raise ValueError("direction must be 'in' or 'out'")
+        if event_id is not None and (not isinstance(event_id, str) or not event_id):
+            raise ValueError("event_id must be a non-empty string")
 
         event = _PendingEvent(
             direction=direction,
             timestamp=_format_timestamp(timestamp),
             enqueued_at=time.monotonic(),
+            event_id=event_id,
         )
         with self._condition:
             if self._closing:
@@ -195,10 +222,25 @@ class EventSender:
 
             try:
                 self._send_batch(batch)
+            except EventRejectedError as error:
+                # A malformed batch is not retried, as the API contract says: drop it so it
+                # cannot block every event queued behind it, and leave the details in the log.
+                LOGGER.error(
+                    "API rejected %d crossing event(s), dropping them: %s",
+                    len(batch),
+                    error,
+                )
             except EventDeliveryError as error:
                 LOGGER.warning("Unable to send crossing events: %s", error)
+                # Sit out the whole backoff. New events notify the condition, so a plain wait
+                # would retry on every crossing. close() still ends the wait early.
+                deadline = time.monotonic() + backoff
                 with self._condition:
-                    self._condition.wait(timeout=backoff)
+                    while not self._closing:
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0:
+                            break
+                        self._condition.wait(timeout=remaining)
                 backoff = min(backoff * 2, self._config.max_backoff)
                 continue
 
@@ -258,7 +300,13 @@ class EventSender:
                 status = response.status
                 response.read()
         except HTTPError as error:
+            detail = error.read()[:300].decode("utf-8", "replace")
             error.close()
+            if error.code in _MALFORMED_REQUEST:
+                raise EventRejectedError(f"{error} {detail}") from error
+            if error.code in (401, 403, 404):
+                LOGGER.error("API refused crossing events, check the camera key and masjid id: %s %s",
+                             error, detail)
             raise EventDeliveryError(str(error)) from error
         except (URLError, TimeoutError, OSError, http.client.HTTPException) as error:
             raise EventDeliveryError(str(error)) from error

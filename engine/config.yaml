@@ -10,9 +10,12 @@ counting_line:
 masjid_id: east-london
 camera_id: main-door
 
-# Leave key empty here and set SUFUF_API_KEY in the environment instead.
+# Where crossings are sent (#15): the base URL of the API from api/ (the sender adds the
+# /api/v1 path). SUFUF_API_URL overrides it. Leave key empty here and set SUFUF_API_KEY
+# (the camera key) instead.
+# With no URL or key, the engine still counts but sends nothing.
 api:
-  url: http://localhost:3000/api/v1
+  url: http://localhost:8000
   key: ""
 
 # Person detection (#11): YOLOv8n through ultralytics, as ADR 0001 decides.

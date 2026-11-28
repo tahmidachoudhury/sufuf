@@ -292,6 +292,72 @@ class EventSenderTests(unittest.TestCase):
                     camera_id="main-door",
                 )
 
+    def test_sends_event_id_when_given(self) -> None:
+        sender = self.make_sender(batch_size=2, flush_interval=1.0)
+        sender.enqueue("in", "2026-11-28T12:30:05Z", event_id="3f9a1c2e-000001-track-4")
+        sender.enqueue("out", "2026-11-28T12:30:06Z")
+
+        self.assertTrue(sender.wait_until_empty(timeout=2))
+        events = self.api.requests[0]["payload"]["events"]
+        self.assertEqual(events[0]["event_id"], "3f9a1c2e-000001-track-4")
+        self.assertNotIn("event_id", events[1])
+
+    def test_rejects_empty_event_id(self) -> None:
+        sender = self.make_sender()
+        with self.assertRaises(ValueError):
+            sender.enqueue("in", "2026-11-28T12:30:05Z", event_id="")
+
+    def test_client_error_drops_the_batch_and_later_events_still_go(self) -> None:
+        self.api.set_response(400)
+        sender = self.make_sender(batch_size=1, flush_interval=1.0)
+        with self.assertLogs("engine.event_sender", level="ERROR"):
+            sender.enqueue("in", "2026-11-28T12:30:05Z")
+            self.assertTrue(sender.wait_until_empty(timeout=2))
+        self.assertEqual(len(self.api.requests), 1)   # not retried
+
+        self.api.set_response(200)
+        sender.enqueue("out", "2026-11-28T12:30:06Z")
+        self.assertTrue(sender.wait_until_empty(timeout=2))
+        self.assertEqual(self.api.requests[-1]["payload"]["events"][0]["direction"], "out")
+
+    def test_rate_limit_is_retried(self) -> None:
+        self.api.set_response(429)
+        sender = self.make_sender(batch_size=1, flush_interval=1.0)
+        sender.enqueue("in", "2026-11-28T12:30:05Z")
+        self.assertTrue(self.api.wait_for_request_count(2))
+        self.assertEqual(sender.pending_count, 1)
+        self.api.set_response(200)
+        self.assertTrue(sender.wait_until_empty(timeout=2))
+
+    def test_wrong_key_or_unknown_masjid_is_retried_not_dropped(self) -> None:
+        for status in (401, 404):
+            with self.subTest(status=status):
+                self.api.set_response(status)
+                sender = self.make_sender(batch_size=1, flush_interval=1.0)
+                with self.assertLogs("engine.event_sender", level="ERROR"):
+                    sender.enqueue("in", "2026-11-28T12:30:05Z")
+                    self.assertTrue(self.api.wait_for_request_count(len(self.api.requests) + 2))
+                self.assertEqual(sender.pending_count, 1)
+                self.api.set_response(200)
+                self.assertTrue(sender.wait_until_empty(timeout=2))
+
+    def test_new_events_do_not_cut_the_backoff_short(self) -> None:
+        self.api.set_response(503)
+        sender = self.make_sender(batch_size=1, flush_interval=0.01, initial_backoff=0.5, max_backoff=0.5)
+        sender.enqueue("in", "2026-11-28T12:30:05Z")
+        self.assertTrue(self.api.wait_for_request_count(1))
+        for second in range(6, 16):
+            sender.enqueue("in", f"2026-11-28T12:30:{second:02d}Z")
+            time.sleep(0.02)
+        self.assertEqual(len(self.api.requests), 1)   # still inside the first 0.5 s backoff
+
+    def test_empty_environment_variables_count_as_unset(self) -> None:
+        cfg = EventSenderConfig.with_environment_overrides(
+            api_url="http://file.example", api_key="file-key", masjid_id="m", camera_id="c",
+            environment={"SUFUF_API_URL": "", "SUFUF_API_KEY": ""},
+        )
+        self.assertEqual((cfg.api_url, cfg.api_key), ("http://file.example", "file-key"))
+
 
 if __name__ == "__main__":
     unittest.main()
