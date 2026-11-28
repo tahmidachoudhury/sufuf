@@ -9,6 +9,8 @@ The frame loop in `__main__.py` runs:
 3. `tracker.py` gives each person a stable ID and keeps a short trail of positions (#12).
 4. `counter.py` turns tracks that cross the counting line into `in` and `out` events (#14). Each event goes to the `on_event` callback, which is where the API client (#15) hooks in.
 
+`calibration.py` is the window where the operator draws the counting line (#13).
+
 ## Setup
 
 Python 3.11 or later. From the repo root:
@@ -38,7 +40,13 @@ python -m engine --config engine/config.yaml --debug   # local window with the o
 
 `source` in `config.yaml` takes a webcam index (`0`), a video file path, or a stream URL (`rtsp://...`, or an `http://` MJPEG feed from a phone camera app). A file plays to the end and the engine exits. A webcam or stream that drops after working is reopened with backoff, from 0.5 seconds up to 10. A source that never opens (wrong index, bad URL, misspelt path) exits with an error.
 
-Set the API key in the `SUFUF_API_KEY` environment variable rather than in the file.
+## Calibrate a doorway
+
+```
+python -m engine --calibrate
+```
+
+This grabs a frame from the configured source and opens it in a window. Click the start and end of the counting line, then press `L` or `R` to say which side of the arrow is inside the masjid. `C` clears the points and Esc cancels. The line is saved into the `counting_line` block of `config.yaml`, in coordinates from 0 to 1, so it still fits if the camera resolution changes. That block is replaced; the rest of the file, comments included, is left as it is. A config with no counting line yet works too. Redo it whenever the camera moves.
 
 ## Detection and speed
 

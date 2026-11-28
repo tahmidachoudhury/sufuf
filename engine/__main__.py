@@ -1,4 +1,4 @@
-"""Run the engine: python -m engine --config engine/config.yaml [--debug]"""
+"""Run the engine: python -m engine --config engine/config.yaml [--debug | --calibrate]"""
 import argparse
 import logging
 import time
@@ -119,18 +119,51 @@ def run(cfg, debug=False, detect=None, on_event=None):
     return RunResult(frames, counts)
 
 
+def grab_frame(source_setting, warmup=10):
+    """One frame to calibrate on. A webcam's first frames are often dark, so skip a few."""
+    source = VideoSource(source_setting)
+    frame = None
+    for i, frame in enumerate(source.frames()):
+        if source.is_file or i >= warmup:
+            break
+    source.release()
+    if frame is None:
+        raise RuntimeError(f"no frame from video source {source_setting!r}")
+    return frame
+
+
+def calibrate(config_path):
+    """Let the operator draw the counting line on a live frame and save it to config.yaml."""
+    from engine.calibration import calibrate_frame
+
+    line = calibrate_frame(grab_frame(config_mod.load_source(config_path)))
+    if line is None:
+        log.info("calibration cancelled; %s unchanged", config_path)
+        return
+    config_mod.save_counting_line(config_path, line.to_config())
+    log.info("saved counting line %s (inside: %s) to %s", line.to_config()["line"], line.inside.value, config_path)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="python -m engine", description=__doc__)
     parser.add_argument("--config", default="engine/config.yaml", help="path to config.yaml")
     parser.add_argument("--debug", action="store_true",
                         help="show a local window with the frame, detections, tracks, line and counts")
+    parser.add_argument("--calibrate", action="store_true",
+                        help="draw the counting line on a frame from the source and save it to the config")
     args = parser.parse_args(argv)
 
     logging.basicConfig(level=logging.DEBUG if args.debug else logging.INFO,
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     try:
-        run(config_mod.load(args.config), debug=args.debug)
-    except (RuntimeError, ValueError, TypeError, OSError) as e:
+        if args.calibrate:
+            calibrate(args.config)
+        else:
+            run(config_mod.load(args.config), debug=args.debug)
+    except KeyboardInterrupt:
+        raise SystemExit(130)
+    except (RuntimeError, ValueError, TypeError, OSError, cv2.error) as e:
+        # cv2.error: for example no display for the --debug or --calibrate window.
         log.error("%s", e)
         raise SystemExit(1)
 

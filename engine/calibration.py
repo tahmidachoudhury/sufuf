@@ -188,6 +188,11 @@ def calibrate_frame(
 
             if key == 27:
                 return None
+            # Closing the window with its X button cancels. Otherwise imshow reopens it
+            # with no click handler attached.
+            if (hasattr(cv2, "getWindowProperty")
+                    and cv2.getWindowProperty(window_name, cv2.WND_PROP_VISIBLE) < 1):
+                return None
             if key in (ord("c"), ord("C")):
                 selected_points.clear()
                 continue
@@ -208,7 +213,10 @@ def calibrate_frame(
                 inside,
             )
     finally:
-        cv2.destroyWindow(window_name)
+        try:
+            cv2.destroyWindow(window_name)
+        except Exception:   # already closed by the operator
+            pass
 
 
 def _draw_calibration_overlay(

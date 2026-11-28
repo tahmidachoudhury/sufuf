@@ -2,7 +2,7 @@
 source: 0
 
 # Counting line in normalised coordinates (0..1). "inside" is the side that counts as in,
-# looking from the first point to the second. Set by --calibrate once #13 lands.
+# looking from the first point to the second. `python -m engine --calibrate` sets it.
 counting_line:
   line: [[0.1, 0.55], [0.9, 0.55]]
   inside: left
