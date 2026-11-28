@@ -1,4 +1,4 @@
-"""Run the engine: python -m engine --config engine/config.yaml [--debug | --calibrate]"""
+"""Run the engine: python -m engine --config engine/config.yaml [--debug [--raw] | --calibrate]"""
 import argparse
 import dataclasses
 import itertools
@@ -14,7 +14,7 @@ import cv2
 from engine import config as config_mod
 from engine.counter import LineCounter
 from engine.overlay import draw
-from engine.source import VideoSource
+from engine.source import VideoSource, describe
 from engine.tracker import CentroidTracker
 
 log = logging.getLogger("engine")
@@ -47,12 +47,13 @@ def frame_step(settings):
     return every_n
 
 
-def run(cfg, debug=False, detect=None, on_event=None):
+def run(cfg, debug=False, detect=None, on_event=None, raw=False):
     """Process frames until the source ends or the operator quits.
 
     `detect(frame)` returns (x1, y1, x2, y2, conf) boxes; by default it is the YOLOv8n person
     detector built from the config. `on_event` receives each CrossingEvent, which is where the
-    API client (#15) hooks in.
+    API client (#15) hooks in. The debug window shows a private view that can be projected
+    (silhouettes only, #17); `raw` shows the camera image itself.
     """
     every_n = frame_step(cfg.detector)
     if detect is None:
@@ -92,7 +93,7 @@ def run(cfg, debug=False, detect=None, on_event=None):
                 counter.prune(tracker.tracks.keys())
                 for event in counter.update([(t.id, t.centre) for t in tracks],
                                             datetime.now(timezone.utc)):
-                    log.info("track %d went %s (in %d, out %d)", event.track_id, event.direction,
+                    log.info("crossing %s (in %d, out %d)", event.direction,
                              counter.counts["in"], counter.counts["out"])
 
             window_frames += 1
@@ -104,7 +105,8 @@ def run(cfg, debug=False, detect=None, on_event=None):
                     log.debug("%.1f fps", fps)
 
             if debug:
-                cv2.imshow(WINDOW, draw(frame, cfg.counting_line, detections, tracks, counter.counts, fps))
+                cv2.imshow(WINDOW, draw(frame, cfg.counting_line, detections, tracks, counter.counts, fps,
+                                         private=not raw))
                 # Play files at their own speed so the overlay is watchable; live feeds as fast as they come.
                 delay = 1
                 if source.is_file:
@@ -132,7 +134,7 @@ def grab_frame(source_setting, warmup=10):
             break
     source.release()
     if frame is None:
-        raise RuntimeError(f"no frame from video source {source_setting!r}")
+        raise RuntimeError(f"no frame from video source {describe(source_setting)!r}")
     return frame
 
 
@@ -140,6 +142,7 @@ def calibrate(config_path):
     """Let the operator draw the counting line on a live frame and save it to config.yaml."""
     from engine.calibration import calibrate_frame
 
+    log.warning("calibration shows the camera image: keep this window on your own screen")
     line = calibrate_frame(grab_frame(config_mod.load_source(config_path)))
     if line is None:
         log.info("calibration cancelled; %s unchanged", config_path)
@@ -177,17 +180,18 @@ def event_ids():
     return (f"{session}-{n:06d}" for n in itertools.count(1))
 
 
-def run_and_send(cfg, debug=False, flush_timeout=10.0):
+def run_and_send(cfg, debug=False, flush_timeout=10.0, raw=False):
     sender = make_sender(cfg)
     if sender is None:
-        return run(cfg, debug=debug)
+        return run(cfg, debug=debug, raw=raw)
     ids = event_ids()
 
     def send(event):
-        sender.enqueue(event.direction, event.timestamp, event_id=f"{next(ids)}-track-{event.track_id}")
+        # The id says nothing about the person: no track number leaves the engine (#17).
+        sender.enqueue(event.direction, event.timestamp, event_id=next(ids))
 
     try:
-        return run(cfg, debug=debug, on_event=send)
+        return run(cfg, debug=debug, on_event=send, raw=raw)
     finally:
         try:
             sender.close(timeout=flush_timeout)
@@ -199,10 +203,18 @@ def main(argv=None):
     parser = argparse.ArgumentParser(prog="python -m engine", description=__doc__)
     parser.add_argument("--config", default="engine/config.yaml", help="path to config.yaml")
     parser.add_argument("--debug", action="store_true",
-                        help="show a local window with the frame, detections, tracks, line and counts")
+                        help="show a local window with the line, tracks and counts, and each person as a "
+                             "silhouette: nothing from the camera, so it can be projected")
+    parser.add_argument("--raw", action="store_true",
+                        help="with --debug, show the camera image itself, for setting up on your own "
+                             "screen: never project it")
     parser.add_argument("--calibrate", action="store_true",
                         help="draw the counting line on a frame from the source and save it to the config")
     args = parser.parse_args(argv)
+    if args.raw and not args.debug:
+        parser.error("--raw only changes the --debug window")
+    if args.calibrate and args.debug:
+        parser.error("--calibrate opens its own window: run it without --debug")
 
     logging.basicConfig(level=logging.DEBUG if args.debug else logging.INFO,
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -210,7 +222,9 @@ def main(argv=None):
         if args.calibrate:
             calibrate(args.config)
         else:
-            run_and_send(config_mod.load(args.config), debug=args.debug)
+            if args.raw:
+                log.warning("--raw shows faces: keep this window on your own screen, never project it")
+            run_and_send(config_mod.load(args.config), debug=args.debug, raw=args.raw)
     except KeyboardInterrupt:
         raise SystemExit(130)
     except (RuntimeError, ValueError, TypeError, OSError, cv2.error) as e:

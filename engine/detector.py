@@ -1,5 +1,7 @@
 """Person detection with YOLOv8n through ultralytics, as chosen in ADR 0001."""
 import math
+import os
+import re
 
 PERSON = 0   # COCO class id
 
@@ -22,6 +24,11 @@ class PersonDetector:
                                for v in roi)
                     or roi[0] >= roi[2] or roi[1] >= roi[3]):
                 raise ValueError("detector.roi must be [x1, y1, x2, y2] fractions with x1 < x2 and y1 < y2")
+        if isinstance(model, str) and not (os.path.isfile(model) or re.fullmatch(r"[\w.-]+\.pt", model)):
+            # ultralytics treats a URL as a remote inference server and would send it every
+            # frame (#17). Only a weights file on this device, or the bare name of official
+            # weights that ultralytics downloads (yolov8n.pt), is accepted.
+            raise ValueError("detector.model must be a weights file on this device, such as yolov8n.pt, not a URL")
         if isinstance(model, str):
             from ultralytics import YOLO   # imported here: loading torch takes a few seconds
             model = YOLO(model)

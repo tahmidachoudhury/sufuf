@@ -1,6 +1,7 @@
 """Video input from a webcam, a file or a stream URL, with reconnect on live sources."""
 import logging
 import os
+from urllib.parse import urlsplit
 import time
 
 import cv2
@@ -9,6 +10,25 @@ log = logging.getLogger(__name__)
 
 MIN_BACKOFF = 0.5
 MAX_BACKOFF = 10.0
+
+
+def describe(source):
+    """The source for logs and errors. A stream URL is cut down to its scheme, host and port:
+    cameras put passwords in the user:password@ part, the query (?pwd=) and even the path
+    (/user=admin_password=...), so none of those is ever shown."""
+    if not isinstance(source, str) or "://" not in source:
+        return source
+    scheme, rest = source.split("://", 1)
+    try:
+        parts = urlsplit(source)
+        host, port = parts.hostname, parts.port
+    except ValueError:
+        host = port = None
+    # Any "@" other than the one ending the credentials means a password with an unencoded
+    # "/" or "@" in it, which moves the host (rtsp://admin:12/34@cam): then show nothing.
+    if not host or ("@" in rest and (rest.count("@") > 1 or "@" not in parts.netloc)):
+        return f"{scheme}://***"
+    return f"{scheme}://{host}{f':{port}' if port else ''}/***"
 
 
 class VideoSource:
@@ -35,7 +55,7 @@ class VideoSource:
                     # A source that never worked is a config mistake (wrong index, bad URL,
                     # misspelt path), so fail loudly instead of retrying forever.
                     if self.is_file or not self.ever_opened:
-                        raise RuntimeError(f"could not open video source: {self.source!r}")
+                        raise RuntimeError(f"could not open video source: {describe(self.source)!r}")
                     self._wait()
                     continue
                 ok, frame = self.cap.read()
@@ -46,9 +66,9 @@ class VideoSource:
                     continue
                 if self.is_file:
                     if self.frames_read == 0:
-                        raise RuntimeError(f"could not decode any frames from {self.source!r}")
+                        raise RuntimeError(f"could not decode any frames from {describe(self.source)!r}")
                     return
-                log.warning("lost video source %r, reconnecting", self.source)
+                log.warning("lost video source %r, reconnecting", describe(self.source))
                 self.release()
                 self._wait()
         finally:
@@ -60,14 +80,17 @@ class VideoSource:
             self.cap = None
 
     def _open(self):
-        cap = cv2.VideoCapture(self.source)
+        # Open stream URLs with FFmpeg only: when it fails, OpenCV's other backends print the
+        # full URL, password included, on the console.
+        is_url = isinstance(self.source, str) and "://" in self.source
+        cap = cv2.VideoCapture(self.source, cv2.CAP_FFMPEG) if is_url else cv2.VideoCapture(self.source)
         if not cap.isOpened():
             cap.release()
-            log.warning("could not open video source %r", self.source)
+            log.warning("could not open video source %r", describe(self.source))
             return False
         self.cap = cap
         self.ever_opened = True
-        log.info("opened video source %r", self.source)
+        log.info("opened video source %r", describe(self.source))
         return True
 
     def _wait(self):
