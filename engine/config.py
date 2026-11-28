@@ -26,6 +26,7 @@ class Config:
     api_url: str = ""
     api_key: str = ""
     detector: dict = field(default_factory=dict)
+    tracker: dict = field(default_factory=dict)    # CentroidTracker settings
 
 
 def parse_source(value):
@@ -50,7 +51,7 @@ def load(path):
     raw = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
     if not isinstance(raw, dict):
         raise ValueError(f"{path} must be a YAML mapping")
-    for section in ("counting_line", "api", "detector"):
+    for section in ("counting_line", "api", "detector", "tracker"):
         if raw.get(section) is not None and not isinstance(raw[section], dict):
             raise ValueError(f"{section} in {path} must be a mapping of settings")
 
@@ -81,4 +82,5 @@ def load(path):
         # Keep the key out of the file where possible.
         api_key=os.environ.get("SUFUF_API_KEY") or api.get("key") or "",
         detector=raw.get("detector") or {},
+        tracker=raw.get("tracker") or {},
     )

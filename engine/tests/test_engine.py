@@ -163,9 +163,15 @@ def test_runs_a_clip_to_the_end(tmp_path):
     assert run(cfg) == 20
 
 
-def test_overlay_draws_line_and_boxes():
+def test_overlay_draws_line_boxes_and_tracks():
+    from engine.tracker import CentroidTracker
+
     frame = np.zeros((100, 200, 3), np.uint8)
     line = config.CountingLine(points=((0.0, 0.5), (1.0, 0.5)))
-    draw(frame, line, [(10, 30, 40, 90, 0.9)], {"in": 3, "out": 1}, 15.0)
+    tracker = CentroidTracker()
+    tracker.update([(140, 60, 160, 80, 1.0)])
+    tracks = tracker.update([(150, 60, 170, 80, 1.0)])
+    draw(frame, line, [(10, 30, 40, 90, 0.9)], tracks, {"in": 3, "out": 1}, 15.0)
     assert frame[50, 100].tolist() == [0, 255, 255]   # counting line
     assert frame[60, 10].tolist() == [0, 200, 0]      # box edge
+    assert frame[70, 160].tolist() == [255, 128, 0]   # track centre
