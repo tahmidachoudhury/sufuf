@@ -42,6 +42,8 @@ python -m engine --config engine/config.yaml --debug --raw   # the same over the
 
 `source` in `config.yaml` takes a webcam index (`0`), a video file path, or a stream URL (`rtsp://...`, or an `http://` MJPEG feed from a phone camera app). A file plays to the end and the engine exits. A webcam or stream that drops after working is reopened with backoff, from 0.5 seconds up to 10. A source that never opens (wrong index, bad URL, misspelt path) exits with an error.
 
+A live source (a webcam or a stream) is read on its own thread, which keeps only the newest frame: when the engine is slower than the camera, it skips the frames it had no time for instead of falling behind, so the count stays within a frame or two of what the camera sees. Skipped frames make people move further between the frames the engine does see: if it runs at well under half the camera's frame rate, lower the frame rate in the camera app or raise `tracker.max_distance`. A stream URL opens with FFmpeg and gives up on a read after 5 seconds without data, so a phone that leaves the Wi-Fi is reconnected instead of freezing the engine. After a reconnect, tracking starts afresh, since positions from before the gap cannot be trusted; counts are kept. On frames wider than 640 pixels the detector still works on the full frame, so `roi` and `imgsz` behave as set, but its boxes are scaled to 640 wide before tracking and counting, because the tracker and counter settings are in pixels of a 640-wide frame: a 1080p phone counts the same as a 640x480 webcam.
+
 ## Calibrate a doorway
 
 ```

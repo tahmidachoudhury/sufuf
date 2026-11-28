@@ -14,10 +14,20 @@ import cv2
 from engine import config as config_mod
 from engine.counter import LineCounter
 from engine.overlay import draw
-from engine.source import VideoSource, describe
+from engine.source import LatestFrame, VideoSource, describe
 from engine.tracker import CentroidTracker
 
 log = logging.getLogger("engine")
+# The tracker and counter settings are in pixels and were tuned at 640 wide. On a wider frame
+# the detector still sees every pixel (its roi and imgsz work as set), but its boxes are scaled
+# to 640 wide before tracking and counting: otherwise a 1080p phone moves people 3 times as
+# many pixels per frame, past max_distance, and nothing is counted.
+WORK_WIDTH = 640
+
+
+def scale_boxes(detections, factor):
+    return [(x1 * factor, y1 * factor, x2 * factor, y2 * factor, *rest)
+            for x1, y1, x2, y2, *rest in detections]
 WINDOW = "Sufuf engine (q to quit)"
 
 
@@ -59,18 +69,39 @@ def run(cfg, debug=False, detect=None, on_event=None, raw=False):
     if detect is None:
         detect = load_detector(cfg.detector)
     source = VideoSource(cfg.source)
+    live = None if source.is_file else LatestFrame(source)
     tracker = CentroidTracker(**cfg.tracker)
     counter = None
     frame_size = None
+    reconnects = 0
     detections, tracks = [], []
 
     frames, fps, window_start, window_frames = 0, 0.0, time.monotonic(), 0
     try:
-        for frame in source.frames():
+        for frame in (live.frames() if live else source.frames()):
             frame_start = time.monotonic()
             frames += 1
 
+            original = frame
             h, w = frame.shape[:2]
+            scale = 1.0
+            if w > WORK_WIDTH:
+                scale = WORK_WIDTH / w
+                h, w = round(h * scale), WORK_WIDTH
+                frame = cv2.resize(frame, (w, h), interpolation=cv2.INTER_AREA)   # for the window
+            generation = live.generation if live else source.reconnects
+            if counter is None:
+                # The first frame sets the connection we start on, even if the stream had
+                # already dropped and come back before it.
+                reconnects = generation
+            elif generation != reconnects:
+                # This frame was read after the stream dropped and came back: nobody's position
+                # from before the gap can be trusted, so start tracking afresh. Counts are kept.
+                log.info("video source reconnected, resetting tracks")
+                reconnects = generation
+                tracker = CentroidTracker(**cfg.tracker)
+                detections, tracks = [], []
+                counter.prune([])
             if (w, h) != frame_size:
                 line = cfg.counting_line.to_pixels(w, h)
                 if counter is None:
@@ -88,7 +119,9 @@ def run(cfg, debug=False, detect=None, on_event=None, raw=False):
             # With every_n > 1, skipped frames are only displayed: the tracker and counter see
             # the detected frames as consecutive, so their frame settings count detected frames.
             if (frames - 1) % every_n == 0:
-                detections = detect(frame)
+                detections = detect(original)
+                if scale != 1.0:
+                    detections = scale_boxes(detections, scale)
                 tracks = tracker.update(detections)
                 counter.prune(tracker.tracks.keys())
                 for event in counter.update([(t.id, t.centre) for t in tracks],
@@ -117,7 +150,10 @@ def run(cfg, debug=False, detect=None, on_event=None, raw=False):
     except KeyboardInterrupt:
         pass
     finally:
-        source.release()
+        if live:
+            live.close()
+        else:
+            source.release()
         if debug:
             cv2.destroyAllWindows()
     counts = dict(counter.counts) if counter else {"in": 0, "out": 0}
