@@ -90,7 +90,7 @@ Once there is footage (#5):
 python -m engine.accuracy --clips PATH/TO/clips --markdown docs/accuracy.md
 ```
 
-The clips folder holds the videos and `ground_truth.csv` (`clip,in_count,out_count,notes`). Put a `<clip name>.yaml` next to a clip to give that doorway its own counting line. The script prints predicted against true counts per clip and exits 1 if the targets (net error within 10% per clip, 5% overall) are missed. To find slow parts of the frame loop, run it under `python -m cProfile -s cumtime -m engine.accuracy ...`.
+The clips folder holds the videos and `ground_truth.csv` (`clip,in_count,out_count,notes`). Put a `<clip name>.yaml` next to a clip to give that doorway its own counting line: it only needs the `counting_line` section, and anything it leaves out comes from `--config`. The script prints predicted against true counts per clip and exits 1 if the targets are missed: net error within 10% per clip and 5% overall, and on every clip the number of crossings seen within 10% of the true number, since missed entries and missed exits cancel out in the net count. To find slow parts of the frame loop, run it under `python -m cProfile -s cumtime -m engine.accuracy ...`.
 
 ## Privacy
 

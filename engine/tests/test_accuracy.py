@@ -33,6 +33,33 @@ def test_per_clip_config_overrides_default(tmp_path):
     assert (results[0].pred_in, results[0].pred_out) == (1, 0)
 
 
+def test_a_clip_yaml_with_only_the_line_keeps_the_rest_of_the_config(tmp_path):
+    clips = setup_clips(tmp_path, "up.avi,1,0,inside is up here\n")
+    (clips / "up.yaml").write_text("counting_line:\n  line: [[0.1, 0.5], [0.9, 0.5]]\n  inside: left\n",
+                                   encoding="utf-8")
+    default = config.load(write_config(tmp_path))
+    default.tracker["max_distance"] = 1   # a tuning setting from --config: no track survives a step
+    results = accuracy.evaluate(clips, default, detect=bright_blobs)
+    assert (results[0].pred_in, results[0].pred_out) == (0, 0)   # the clip used --config's tracker
+    assert accuracy.clip_config(default, clips / "up.yaml").counting_line.inside == "left"
+
+
+def test_a_clip_line_without_an_inside_side_keeps_the_one_from_config(tmp_path):
+    own = tmp_path / "door.yaml"
+    own.write_text("counting_line:\n  line: [[0.2, 0.6], [0.8, 0.6]]\n", encoding="utf-8")
+    default = config.load(write_config(tmp_path))          # inside: right
+    line = accuracy.clip_config(default, own).counting_line
+    assert line.points == ((0.2, 0.6), (0.8, 0.6)) and line.inside == "right"
+
+
+def test_missed_entries_and_exits_do_not_cancel_out():
+    blind = accuracy.ClipResult("busy.mp4", true_in=10, true_out=10, pred_in=0, pred_out=0)
+    assert blind.net_error_pct == 0            # the net count alone would call this perfect
+    assert blind.crossings_error_pct == 1.0
+    assert not accuracy.passed([blind])
+    assert "| 100.0% | no |" in accuracy.table([blind])
+
+
 def test_missed_counts_fail_the_targets(tmp_path):
     clips = setup_clips(tmp_path, "up.avi,0,1,\n")
     results = accuracy.evaluate(clips, config.load(write_config(tmp_path)), detect=no_detector)
