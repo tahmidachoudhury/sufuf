@@ -97,15 +97,10 @@ def _is_point(p):
             and all(isinstance(c, (int, float)) and not isinstance(c, bool) for c in p))
 
 
-def load(path):
-    raw = read_yaml(path)
-    if not isinstance(raw, dict):
-        raise ValueError(f"{path} must be a YAML mapping")
-    for section in ("counting_line", "api", "detector", "tracker", "counting"):
-        if raw.get(section) is not None and not isinstance(raw[section], dict):
-            raise ValueError(f"{section} in {path} must be a mapping of settings")
-
-    line = raw.get("counting_line") or {}
+def parse_counting_line(line):
+    """The counting_line section, checked: two different points in 0..1 and an inside side."""
+    if not isinstance(line, dict):
+        raise ValueError("counting_line must be a mapping of settings")
     points = line.get("line")
     if not isinstance(points, list) or len(points) != 2 or not all(_is_point(p) for p in points):
         raise ValueError("counting_line.line must be two [x, y] points")
@@ -116,6 +111,18 @@ def load(path):
     inside = line.get("inside", "left")
     if inside not in ("left", "right"):
         raise ValueError("counting_line.inside must be 'left' or 'right'")
+    return CountingLine(points=tuple(tuple(p) for p in points), inside=inside)
+
+
+def load(path):
+    raw = read_yaml(path)
+    if not isinstance(raw, dict):
+        raise ValueError(f"{path} must be a YAML mapping")
+    for section in ("counting_line", "api", "detector", "tracker", "counting"):
+        if raw.get(section) is not None and not isinstance(raw[section], dict):
+            raise ValueError(f"{section} in {path} must be a mapping of settings")
+
+    counting_line = parse_counting_line(raw.get("counting_line") or {})
 
     masjid_id = str(raw.get("masjid_id") or "").strip()
     camera_id = str(raw.get("camera_id") or "").strip()
@@ -125,7 +132,7 @@ def load(path):
     api = raw.get("api") or {}
     return Config(
         source=parse_source(raw.get("source", 0)),
-        counting_line=CountingLine(points=tuple(tuple(p) for p in points), inside=inside),
+        counting_line=counting_line,
         masjid_id=masjid_id,
         camera_id=camera_id,
         api_url=api.get("url") or "",
