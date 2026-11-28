@@ -1,0 +1,43 @@
+name: VM power
+
+# Start, stop or check the API's Azure VM from the Actions tab. Stopping deallocates it, so only
+# the disk is billed. Starting also redeploys the latest API.
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: What to do with the VM
+        type: choice
+        options: [status, start, stop]
+        default: status
+
+permissions:
+  contents: read
+  packages: write
+  id-token: write
+
+jobs:
+  power:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: ${{ inputs.action }}
+        run: |
+          rg="${{ vars.AZURE_RG }}"; vm="${{ vars.AZURE_VM }}"
+          case "${{ inputs.action }}" in
+            start) az vm start -g "$rg" -n "$vm" ;;
+            stop)  az vm deallocate -g "$rg" -n "$vm" ;;
+          esac
+          state=$(az vm get-instance-view -g "$rg" -n "$vm" \
+            --query "instanceView.statuses[?starts_with(code, 'PowerState/')].displayStatus | [0]" -o tsv)
+          echo "VM is: $state" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  deploy:
+    needs: power
+    if: inputs.action == 'start'
+    uses: ./.github/workflows/deploy.yml
+    secrets: inherit

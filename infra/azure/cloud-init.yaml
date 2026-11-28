@@ -1,0 +1,10 @@
+#cloud-config
+# Installs Docker Engine and the compose plugin on first boot.
+package_update: true
+packages:
+  - ca-certificates
+  - curl
+runcmd:
+  - curl -fsSL https://get.docker.com | sh
+  - systemctl enable --now docker
+  - mkdir -p /opt/sufuf

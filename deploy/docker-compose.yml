@@ -1,0 +1,29 @@
+# Production stack on the Azure VM: the API plus Caddy for HTTPS.
+# The deploy workflow copies this file and a .env (keys, image tag, hostname) to /opt/sufuf.
+services:
+  api:
+    image: ${API_IMAGE}
+    restart: unless-stopped
+    environment:
+      SUFUF_CAMERA_KEY: ${SUFUF_CAMERA_KEY}
+      SUFUF_ADMIN_KEY: ${SUFUF_ADMIN_KEY}
+    volumes:
+      - api-data:/data   # SQLite lives here and survives redeploys and VM restarts
+
+  caddy:
+    image: caddy:2.10-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data   # keeps certificates so they are not re-issued on every deploy
+    depends_on:
+      - api
+
+volumes:
+  api-data:
+  caddy-data:

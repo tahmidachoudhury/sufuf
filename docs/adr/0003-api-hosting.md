@@ -1,6 +1,6 @@
 # 0003: API hosting
 
-- Status: proposed
+- Status: superseded by 0004 (Azure VM with Docker Compose)
 - Date: 2026-11-28
 
 ## Context
