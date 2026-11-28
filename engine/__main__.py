@@ -1,7 +1,11 @@
 """Run the engine: python -m engine --config engine/config.yaml [--debug | --calibrate]"""
 import argparse
+import dataclasses
+import itertools
 import logging
+import os
 import time
+import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
@@ -144,6 +148,53 @@ def calibrate(config_path):
     log.info("saved counting line %s (inside: %s) to %s", line.to_config()["line"], line.inside.value, config_path)
 
 
+def make_sender(cfg):
+    """The API client for crossing events (#15), or None when the API is not configured."""
+    from engine.event_sender import EventSender, EventSenderConfig
+
+    if not (os.environ.get("SUFUF_API_URL") or cfg.api_url):
+        log.warning("api.url is not set: crossings are counted but not sent")
+        return None
+    if not cfg.api_key:
+        log.warning("SUFUF_API_KEY is not set: crossings are counted but not sent")
+        return None
+    sender_cfg = EventSenderConfig.with_environment_overrides(
+        api_url=cfg.api_url, api_key=cfg.api_key, masjid_id=cfg.masjid_id, camera_id=cfg.camera_id)
+    base = sender_cfg.api_url.rstrip("/")
+    if base.endswith("/api/v1"):
+        # The sender adds /api/v1 itself; an older config that includes it would post to
+        # /api/v1/api/v1/... and every batch would come back 404.
+        log.warning("api.url should not end in /api/v1; using %s", base[:-len("/api/v1")])
+        sender_cfg = dataclasses.replace(sender_cfg, api_url=base[:-len("/api/v1")])
+    log.info("sending crossings to %s for masjid %s", sender_cfg.api_url, cfg.masjid_id)
+    return EventSender(sender_cfg)
+
+
+def event_ids():
+    """event_id values for the API: a session id drawn at start-up, then a sequence number, so a
+    resent batch is recognised as a duplicate and a restart never reuses an id."""
+    session = uuid.uuid4().hex[:8]
+    return (f"{session}-{n:06d}" for n in itertools.count(1))
+
+
+def run_and_send(cfg, debug=False, flush_timeout=10.0):
+    sender = make_sender(cfg)
+    if sender is None:
+        return run(cfg, debug=debug)
+    ids = event_ids()
+
+    def send(event):
+        sender.enqueue(event.direction, event.timestamp, event_id=f"{next(ids)}-track-{event.track_id}")
+
+    try:
+        return run(cfg, debug=debug, on_event=send)
+    finally:
+        try:
+            sender.close(timeout=flush_timeout)
+        except TimeoutError:
+            log.error("%d crossing(s) could not be delivered before exit", sender.pending_count)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="python -m engine", description=__doc__)
     parser.add_argument("--config", default="engine/config.yaml", help="path to config.yaml")
@@ -159,7 +210,7 @@ def main(argv=None):
         if args.calibrate:
             calibrate(args.config)
         else:
-            run(config_mod.load(args.config), debug=args.debug)
+            run_and_send(config_mod.load(args.config), debug=args.debug)
     except KeyboardInterrupt:
         raise SystemExit(130)
     except (RuntimeError, ValueError, TypeError, OSError, cv2.error) as e:

@@ -7,7 +7,8 @@ The frame loop in `__main__.py` runs:
 1. `source.py` reads a frame from a webcam, a file or a stream (#10).
 2. `detector.py` finds people with YOLOv8n through `ultralytics`, as ADR 0001 decides (#11).
 3. `tracker.py` gives each person a stable ID and keeps a short trail of positions (#12).
-4. `counter.py` turns tracks that cross the counting line into `in` and `out` events (#14). Each event goes to the `on_event` callback, which is where the API client (#15) hooks in.
+4. `counter.py` turns tracks that cross the counting line into `in` and `out` events (#14).
+5. `event_sender.py` posts each event to the API from a background thread (#15).
 
 `calibration.py` is the window where the operator draws the counting line (#13).
 
@@ -47,6 +48,14 @@ python -m engine --calibrate
 ```
 
 This grabs a frame from the configured source and opens it in a window. Click the start and end of the counting line, then press `L` or `R` to say which side of the arrow is inside the masjid. `C` clears the points and Esc cancels. The line is saved into the `counting_line` block of `config.yaml`, in coordinates from 0 to 1, so it still fits if the camera resolution changes. That block is replaced; the rest of the file, comments included, is left as it is. A config with no counting line yet works too. Redo it whenever the camera moves.
+
+## Sending crossings to the API
+
+The engine posts each crossing to `POST /api/v1/masjids/{masjid_id}/events` on the API in `api/` (see `docs/api.md`). Set the URL in `config.yaml` (`api.url`, without `/api/v1`) or `SUFUF_API_URL`, and the camera key in `SUFUF_API_KEY`. Without both, it still counts and logs crossings but sends nothing.
+
+Sending happens on a background thread, so a slow network never stalls the video. Crossings go in batches (every second, or every 10), keep the time they happened, and carry an `event_id` made of a session id drawn at start-up plus a sequence number, so a resent batch is not counted twice. If the API is down or returns a 5xx, the batch is kept and retried with backoff from 1 to 30 seconds. A 401, 403 or 404 (wrong camera key, masjid not registered yet) is logged as an error and retried the same way, since those get fixed while the engine runs. A 400, 413 or 422 means the request itself is wrong, so that batch is logged and dropped. On exit the engine waits up to 10 seconds for queued crossings to go out. Queued crossings live in memory, so any still unsent when the engine stops are lost.
+
+`python -m engine.accuracy` never sends anything.
 
 ## Detection and speed
 
