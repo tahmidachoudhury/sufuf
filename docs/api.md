@@ -91,6 +91,47 @@ Public. Every masjid with its current occupancy, for the comparison view ("is th
 { "masjids": [ { "masjid_id": "east-london", "name": "East London Masjid", "count": 412, "capacity": 600, "percent": 69, "status": "open", "latitude": 51.517, "longitude": -0.065, "updated_at": "2026-11-28T12:30:07.512000Z" } ] }
 ```
 
+### `GET /api/v1/masjids/{masjid_id}/stats`
+
+Public. The attendance history: crossings and the highest occupancy per hour or per day.
+
+`GET /api/v1/masjids/east-london/stats?from=2026-11-27T06:00:00Z&to=2026-11-29T00:00:00Z&bucket=day`
+
+- **`from`, `to`**: the range, from `from` included to `to` excluded. Both need a time zone, like every time the API takes: write `Z`, or `%2B` for a `+` in the URL. `from` must be before `to`.
+- **`bucket`**: `hour` (the default) or `day`. The range may cover up to 31 days with `hour` and 366 days with `day`.
+- **Buckets** are whole hours in UTC, or days from 00:00Z. `from` is rounded down and `to` up to whole buckets, so this public route never tells anything finer than one bucket: narrowing the range cannot reveal when a single person came in. Every bucket is listed, empty ones included, so a chart has no gaps.
+
+Response `200`:
+
+```json
+{
+  "masjid_id": "east-london",
+  "from": "2026-11-27T00:00:00.000000Z",
+  "to": "2026-11-29T00:00:00.000000Z",
+  "bucket": "day",
+  "buckets": [
+    { "start": "2026-11-27T00:00:00.000000Z", "entries": 2, "exits": 1, "peak_occupancy": 2 },
+    { "start": "2026-11-28T00:00:00.000000Z", "entries": 1, "exits": 2, "peak_occupancy": 2 }
+  ],
+  "totals": { "entries": 3, "exits": 3 },
+  "peak": { "at": "2026-11-27T00:00:00.000000Z", "occupancy": 2 }
+}
+```
+
+- **`start`**: when the bucket starts. It ends where the next one starts, or at `to`.
+- **`entries`, `exits`**: the crossings stamped in the bucket, each counted once, since duplicates are never stored. This is footfall, not distinct people: someone who steps out and back in enters twice.
+- **`peak_occupancy`**: the most people inside at any moment of the bucket, counting those already inside when it starts. It is replayed like the live count, from the masjid's first crossing: in time order, entries before exits at the same instant, never below zero, and back to 0 at each reset.
+- **`totals`**: entries and exits over the whole range.
+- **`peak`**: the highest occupancy over the range (`occupancy`) and the start of the bucket where it was first reached (`at`), never the time of a crossing, or `null` if nobody was inside.
+
+The history places each crossing at the time it was stamped, so around a reset it can differ slightly from the live count, which after a reset also leaves out any crossing that reached the server before the reset.
+
+What it is for:
+
+- **Energy**: pre-heat or cool the hall an hour before the usual peak, and switch off in the hours whose `peak_occupancy` has been 0.
+- **Donations**: divide the day's donations, from the masjid's own records (the API does not store them), by that day's `entries` with `bucket=day`.
+- **Timing**: add up `entries` per hour over the past few weeks with `bucket=hour`, and place ads and event promotion in the hours with the most.
+
 ### `PUT /api/v1/masjids/{masjid_id}`
 
 Admin key. Creates the masjid or updates its name, capacity (1 to 100,000) and location. The current count is kept.
@@ -107,13 +148,25 @@ Admin key. Sets the count back to zero, for example after a prayer or at the end
 
 Public. `{ "status": "ok" }`
 
+## Demo data
+
+`scripts/seed_demo.py` fills a running API with a fictional past week for four demo masjids (`al-mithal-demo`, `demo-north`, `demo-south` and `demo-west`, each named "(demo)"): the five daily prayers, Jumu'ah close to capacity on Friday at 13:00, a Thursday talk at 19:00, a Saturday class at 11:00 and a Sunday family day at 11:00. It needs only Python's standard library and the two keys, and `SUFUF_API_URL` if the API is not at `http://127.0.0.1:8000`:
+
+```bash
+SUFUF_ADMIN_KEY=dev-admin SUFUF_CAMERA_KEY=dev-camera python scripts/seed_demo.py
+```
+
+On Windows (PowerShell): `$env:SUFUF_ADMIN_KEY = "dev-admin"; $env:SUFUF_CAMERA_KEY = "dev-camera"; python scripts/seed_demo.py`
+
+It never resets or deletes anything, and its numbers come from a fixed seed, so running it again only adds the days not sent yet. The numbers are made up: never present them as a real masjid's attendance.
+
 ## Errors
 
 Every error has the shape `{ "error": "<code>" }`, plus `detail` for validation errors.
 
 | Status and code | When |
 | --- | --- |
-| `400 bad_request` | The body is malformed: unknown direction, timestamp without a time zone, capacity of zero, missing field |
+| `400 bad_request` | The body or the query is malformed: unknown direction, timestamp without a time zone, capacity of zero, missing field, a stats range whose `from` is not before `to` or that is too long, an unknown `bucket` |
 | `401 unauthorised` | Missing or wrong key on a write route |
 | `404 masjid_not_found` | No masjid with that id |
 | `404 not_found` | No such route |

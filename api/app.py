@@ -3,18 +3,19 @@
 Contract: docs/api.md. Decisions: docs/adr/0002-api-backend.md.
 """
 
+import heapq
 import logging
 import os
 import sqlite3
 import threading
-from datetime import datetime, timezone
-from typing import Literal, Optional
+from datetime import datetime, timedelta, timezone
+from typing import Annotated, Literal, Optional
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from pydantic import AwareDatetime, BaseModel, Field, field_validator
+from pydantic import AfterValidator, AwareDatetime, BaseModel, BeforeValidator, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 log = logging.getLogger("sufuf.api")
@@ -22,6 +23,10 @@ log = logging.getLogger("sufuf.api")
 # Status thresholds, in percent of capacity as displayed (docs/api.md).
 BUSY_FROM = 70
 FULL_FROM = 90
+
+# Bucket sizes for the stats, and the longest range each may cover.
+STATS_STEP = {"hour": timedelta(hours=1), "day": timedelta(days=1)}
+STATS_MAX_RANGE = {"hour": timedelta(days=31), "day": timedelta(days=366)}
 
 # Bump when the tables change. An older file is refused rather than silently
 # run with old rules.
@@ -58,33 +63,35 @@ create table if not exists resets (
 """
 
 
+def written_out(value):
+    # A number would be read as Unix seconds in UTC (20261128 is in 1970), so only text
+    # with its time zone written out is taken.
+    if not isinstance(value, str):
+        raise ValueError("timestamp must be ISO 8601 text with a time zone, for example 2026-11-28T12:30:05Z")
+    return value
+
+
+def in_utc(ts: datetime) -> datetime:
+    # For example 9999-12-31T23:59:59-01:00 is in the year 10000 in UTC.
+    try:
+        return ts.astimezone(timezone.utc)
+    except OverflowError:
+        raise ValueError("timestamp is out of range in UTC")
+
+
+# A time without an offset could be local time anywhere, so it is refused
+# rather than guessed.
+UtcDatetime = Annotated[AwareDatetime, BeforeValidator(written_out), AfterValidator(in_utc)]
+
+
 class CrossingEvent(BaseModel):
     direction: Literal["in", "out"]
-    # A time without an offset could be local time anywhere, so it is refused
-    # rather than guessed.
-    timestamp: AwareDatetime
+    timestamp: UtcDatetime
     # One id per crossing, chosen by the camera (a session id and a running
-    # number, never anything about the person). Two people crossing on the same frame share a timestamp, so
-    # without it the second would be taken for a retry of the first.
+    # number, never anything about the person). Two people crossing on the
+    # same frame share a timestamp, so without it the second would be taken
+    # for a retry of the first.
     event_id: Optional[str] = Field(default=None, min_length=1, max_length=64)
-
-    @field_validator("timestamp", mode="before")
-    @classmethod
-    def written_out(cls, value):
-        # A number would be read as Unix seconds in UTC (20261128 is in 1970), so only text
-        # with its time zone written out is taken.
-        if not isinstance(value, str):
-            raise ValueError("timestamp must be ISO 8601 text with a time zone, for example 2026-11-28T12:30:05Z")
-        return value
-
-    @field_validator("timestamp")
-    @classmethod
-    def in_utc(cls, ts: datetime) -> datetime:
-        # For example 9999-12-31T23:59:59-01:00 is in the year 10000 in UTC.
-        try:
-            return ts.astimezone(timezone.utc)
-        except OverflowError:
-            raise ValueError("timestamp is out of range in UTC")
 
 
 class EventBatch(BaseModel):
@@ -119,6 +126,11 @@ def status_of(percent: int) -> str:
     if percent >= BUSY_FROM:
         return "busy"
     return "open"
+
+
+def bad_query(name: str, msg: str) -> RequestValidationError:
+    """A 400 in the same shape as the framework's own validation errors."""
+    return RequestValidationError([{"loc": ("query", name), "msg": msg}])
 
 
 def occupancy_of(row: sqlite3.Row) -> dict:
@@ -250,6 +262,92 @@ def create_app(db_path: Optional[str] = None, camera_key: Optional[str] = None, 
     @app.get("/api/v1/masjids/{masjid_id}/occupancy")
     def occupancy(masjid_id: str):
         return occupancy_of(masjid_row(masjid_id))
+
+    @app.get("/api/v1/masjids/{masjid_id}/stats")
+    def stats(
+        masjid_id: str,
+        # Query() inside Annotated, or FastAPI drops the UTC conversion.
+        from_: Annotated[UtcDatetime, Query(alias="from")],
+        to: UtcDatetime,
+        bucket: Literal["hour", "day"] = "hour",
+    ):
+        """Entries, exits and peak occupancy per hour or per day.
+
+        `from` is rounded down and `to` up to whole buckets aligned to UTC, so the history
+        never tells anything finer than one bucket: a public route must not let anyone find
+        the time of a single crossing by narrowing the range.
+        """
+        masjid_row(masjid_id)
+        if from_ >= to:
+            raise bad_query("to", "must be after from")
+        step = STATS_STEP[bucket]
+
+        def floor(t):
+            t = t.replace(minute=0, second=0, microsecond=0)
+            return t.replace(hour=0) if bucket == "day" else t
+
+        start, end = floor(from_), floor(to)
+        try:
+            if end < to:
+                end += step
+        except OverflowError:
+            raise bad_query("to", "is out of range")
+        if end - start > STATS_MAX_RANGE[bucket]:
+            raise bad_query("to", f"at most {STATS_MAX_RANGE[bucket].days} days after from with bucket={bucket}")
+
+        starts, t = [], start
+        while t < end:
+            starts.append(normalise(t))
+            t += step
+        until = normalise(end)
+
+        with lock:  # a batch being written is seen whole or not at all
+            resets = [r["at"] for r in db.execute(
+                "select at from resets where masjid_id = ? and at < ? order by at", (masjid_id, until))]
+            # Nobody is inside right after a reset, so the replay can start at
+            # the last one before `from` rather than at the very first crossing.
+            since = max((at for at in resets if at <= starts[0]), default="")
+            rows = db.execute(
+                """select timestamp, direction from events
+                   where masjid_id = ? and timestamp >= ? and timestamp < ?
+                   order by timestamp, direction, id""",
+                (masjid_id, since, until),
+            ).fetchall()
+
+        # The same replay as the live count, never below zero, back to 0 at
+        # each reset. At the same instant: the reset, then the bucket's start,
+        # then the crossings, entries before exits.
+        buckets = [{"start": s, "entries": 0, "exits": 0, "peak_occupancy": 0} for s in starts]
+        timeline = heapq.merge(
+            ((at, 0, "") for at in resets),
+            ((s, 1, i) for i, s in enumerate(starts)),
+            ((r["timestamp"], 2, r["direction"]) for r in rows),
+        )
+        inside, current, peak = 0, None, None
+        for at, kind, value in timeline:
+            if kind == 0:
+                inside = 0
+            elif kind == 1:
+                current = buckets[value]
+            else:
+                inside = inside + 1 if value == "in" else max(inside - 1, 0)
+                if current is not None:
+                    current["entries" if value == "in" else "exits"] += 1
+            if current is not None:
+                current["peak_occupancy"] = max(current["peak_occupancy"], inside)
+                if inside > (peak["occupancy"] if peak else 0):
+                    # The bucket, never the crossing's own time (see the docstring).
+                    peak = {"at": current["start"], "occupancy": inside}
+
+        return {
+            "masjid_id": masjid_id,
+            "from": starts[0],
+            "to": until,
+            "bucket": bucket,
+            "buckets": buckets,
+            "totals": {"entries": sum(b["entries"] for b in buckets), "exits": sum(b["exits"] for b in buckets)},
+            "peak": peak,
+        }
 
     @app.put("/api/v1/masjids/{masjid_id}", dependencies=[Depends(admin_only)])
     def upsert_masjid(masjid_id: str, body: MasjidIn):

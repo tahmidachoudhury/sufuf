@@ -263,5 +263,142 @@ def test_the_count_survives_a_restart(client, db_path):
     assert again.get("/api/v1/masjids/east/occupancy").json()["count"] == 2
 
 
+def stats(client, start, end, bucket=None, masjid="east"):
+    params = {"from": start, "to": end}
+    if bucket:
+        params["bucket"] = bucket
+    return client.get(f"/api/v1/masjids/{masjid}/stats", params=params)
+
+
+def rows(body):
+    return [(b["start"], b["entries"], b["exits"], b["peak_occupancy"]) for b in body["buckets"]]
+
+
+def test_stats_per_hour_list_every_hour_with_its_crossings_and_peak(client):
+    post(client,
+         ("in", "2026-11-28T10:05:00Z", "a"), ("in", "2026-11-28T10:10:00Z", "b"), ("in", "2026-11-28T10:20:00Z", "c"),
+         ("out", "2026-11-28T10:40:00Z", "d"), ("out", "2026-11-28T10:50:00Z", "e"), ("out", "2026-11-28T10:55:00Z", "f"),
+         # Nothing at 11:00. A crossing on the hour belongs to the hour it starts.
+         ("in", "2026-11-28T12:00:00Z", "g"), ("in", "2026-11-28T12:30:00Z", "h"), ("out", "2026-11-28T12:45:00Z", "i"),
+         ("out", "2026-11-28T13:59:59.999Z", "j"),
+         # At `to`, so outside [from, to).
+         ("in", "2026-11-28T14:00:00Z", "k"))
+    body = stats(client, "2026-11-28T10:00:00Z", "2026-11-28T14:00:00Z").json()
+    assert body["bucket"] == "hour"
+    assert rows(body) == [
+        ("2026-11-28T10:00:00.000000Z", 3, 3, 3),
+        ("2026-11-28T11:00:00.000000Z", 0, 0, 0),
+        ("2026-11-28T12:00:00.000000Z", 2, 1, 2),
+        ("2026-11-28T13:00:00.000000Z", 0, 1, 1),
+    ]
+    assert body["totals"] == {"entries": 5, "exits": 5}
+    # The hour it was reached, never the crossing's own time.
+    assert body["peak"] == {"at": "2026-11-28T10:00:00.000000Z", "occupancy": 3}
+    # Nobody inside at all: no peak.
+    assert stats(client, "2026-11-28T11:00:00Z", "2026-11-28T12:00:00Z").json()["peak"] is None
+
+
+def test_stats_per_day_are_whole_days_from_midnight_utc(client):
+    post(client,
+         ("in", "2026-11-27T12:00:00Z", "a"), ("in", "2026-11-27T12:05:00Z", "b"), ("out", "2026-11-27T20:00:00Z", "c"),
+         ("in", "2026-11-28T09:00:00Z", "d"), ("out", "2026-11-28T10:00:00Z", "e"), ("out", "2026-11-28T10:01:00Z", "f"))
+    r = stats(client, "2026-11-27T07:00:00+01:00", "2026-11-29T01:00:00+01:00", bucket="day")
+    assert r.status_code == 200
+    assert r.json() == {
+        "masjid_id": "east",
+        "from": "2026-11-27T00:00:00.000000Z",   # rounded down to the day
+        "to": "2026-11-29T00:00:00.000000Z",
+        "bucket": "day",
+        "buckets": [
+            {"start": "2026-11-27T00:00:00.000000Z", "entries": 2, "exits": 1, "peak_occupancy": 2},
+            {"start": "2026-11-28T00:00:00.000000Z", "entries": 1, "exits": 2, "peak_occupancy": 2},
+        ],
+        "totals": {"entries": 3, "exits": 3},
+        "peak": {"at": "2026-11-27T00:00:00.000000Z", "occupancy": 2},
+    }
+
+
+def test_stats_never_narrow_below_one_bucket(client):
+    # Asking for one microsecond around a crossing must not tell whether it happened then.
+    post(client, ("in", "2026-11-28T03:17:42.123456Z", "night"))
+    narrow = stats(client, "2026-11-28T03:17:42.123456Z", "2026-11-28T03:17:42.123457Z").json()
+    wide = stats(client, "2026-11-28T03:00:00Z", "2026-11-28T04:00:00Z").json()
+    assert narrow == wide
+    assert narrow["peak"] == {"at": "2026-11-28T03:00:00.000000Z", "occupancy": 1}
+    assert "03:17" not in str(narrow)
+
+
+def test_stats_with_to_beyond_the_utc_range_is_a_400(client):
+    r = stats(client, "9999-12-31T20:00:00Z", "9999-12-31T23:59:59-01:00")
+    assert r.status_code == 400
+    r = stats(client, "9999-12-31T20:00:00Z", "9999-12-31T23:30:00Z")   # rounding up would pass 9999
+    assert r.status_code == 400
+
+
+def test_stats_drop_to_zero_at_a_reset(client, monkeypatch):
+    monkeypatch.setattr("api.app.now_iso", lambda: "2026-11-28T12:30:00.000000Z")
+    post(client, ("in", "2026-11-28T12:10:00Z", "a"), ("in", "2026-11-28T12:20:00Z", "b"))
+    client.post("/api/v1/masjids/east/reset", headers=ADMIN)
+    post(client, ("in", "2026-11-28T13:15:00Z", "c"))
+    body = stats(client, "2026-11-28T12:00:00Z", "2026-11-28T15:00:00Z").json()
+    assert rows(body) == [
+        ("2026-11-28T12:00:00.000000Z", 2, 0, 2),
+        ("2026-11-28T13:00:00.000000Z", 1, 0, 1),
+        ("2026-11-28T14:00:00.000000Z", 0, 0, 1),
+    ]
+    # Starting after the reset gives the same hour.
+    assert rows(stats(client, "2026-11-28T13:00:00Z", "2026-11-28T14:00:00Z").json()) == [
+        ("2026-11-28T13:00:00.000000Z", 1, 0, 1),
+    ]
+    assert count(client) == 1
+
+
+def test_stats_carry_in_who_was_inside_before_from(client):
+    post(client, ("in", "2026-11-28T08:00:00Z", "a"), ("in", "2026-11-28T08:10:00Z", "b"),
+         ("in", "2026-11-28T08:20:00Z", "c"), ("out", "2026-11-28T10:30:00Z", "d"))
+    body = stats(client, "2026-11-28T10:00:00Z", "2026-11-28T12:00:00Z").json()
+    assert rows(body) == [
+        ("2026-11-28T10:00:00.000000Z", 0, 1, 3),
+        ("2026-11-28T11:00:00.000000Z", 0, 0, 2),
+    ]
+    assert body["peak"] == {"at": "2026-11-28T10:00:00.000000Z", "occupancy": 3}
+
+
+def test_stats_put_an_entry_before_an_exit_at_the_same_instant(client):
+    # The exit arrives first; replayed in arrival order it would be ignored
+    # and leave one person inside for good.
+    post(client, ("out", "2026-11-28T12:30:00Z", "e2"))
+    post(client, ("in", "2026-11-28T12:30:00Z", "e1"))
+    body = stats(client, "2026-11-28T12:00:00Z", "2026-11-28T14:00:00Z").json()
+    assert rows(body) == [
+        ("2026-11-28T12:00:00.000000Z", 1, 1, 1),
+        ("2026-11-28T13:00:00.000000Z", 0, 0, 0),
+    ]
+    assert count(client) == 0
+
+
+def test_stats_refuse_a_bad_range(client):
+    def refused(*args, **kwargs):
+        r = stats(client, *args, **kwargs)
+        return r.status_code == 400 and r.json()["error"] == "bad_request" and r.json()["detail"]
+
+    assert refused("2026-11-28T10:00:00", "2026-11-28T11:00:00Z")
+    assert refused("0001-01-01T00:30:00+01:00", "0001-01-01T01:30:00+01:00")
+    assert refused("2026-11-28T11:00:00Z", "2026-11-28T11:00:00Z")
+    assert refused("2026-11-28T12:00:00Z", "2026-11-28T11:00:00Z")
+    assert refused("2026-11-28T10:00:00Z", "2026-11-28T11:00:00Z", bucket="week")
+    assert refused("2026-10-01T00:00:00Z", "2026-11-01T00:00:00.000001Z")
+    assert refused("2025-01-01T00:00:00Z", "2026-01-02T00:00:00.000001Z", bucket="day")
+    # The longest ranges allowed.
+    assert len(stats(client, "2026-10-01T00:00:00Z", "2026-11-01T00:00:00Z").json()["buckets"]) == 31 * 24
+    assert len(stats(client, "2025-01-01T00:00:00Z", "2026-01-02T00:00:00Z", bucket="day").json()["buckets"]) == 366
+
+
+def test_stats_of_an_unknown_masjid_is_404(client):
+    r = stats(client, "2026-11-28T10:00:00Z", "2026-11-28T11:00:00Z", masjid="nowhere")
+    assert r.status_code == 404
+    assert r.json() == {"error": "masjid_not_found"}
+
+
 def test_healthz(client):
     assert client.get("/healthz").json() == {"status": "ok"}
