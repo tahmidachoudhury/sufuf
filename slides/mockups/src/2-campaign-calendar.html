@@ -1,0 +1,105 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Sufuf campaign calendar</title>
+<style>
+:root{
+  --brand:#0E6B5C; --brand-dark:#0A3F37; --brand-soft:#E3F0EC; --gold:#C99A3B; --gold-soft:#F7EEDC;
+  --ink:#16201E; --ink-2:#4B5754; --ink-3:#7C8784; --line:#E4E7E5; --surface:#FFFFFF; --ground:#F4F6F5;
+  --good:#1D7A45; --good-soft:#E4F3EA;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:1920px;height:1080px;overflow:hidden}
+body{font-family:"Segoe UI",-apple-system,system-ui,sans-serif;color:var(--ink);
+  background:radial-gradient(1300px 900px at 60% 45%,#13806E 0%,#0A3F37 72%);display:flex;align-items:center;justify-content:center;flex-direction:column}
+.top{width:1560px;display:flex;justify-content:space-between;align-items:flex-end;color:#fff;margin-bottom:30px}
+.brand{display:flex;align-items:center;gap:12px;font-size:24px;font-weight:700}
+.mark{display:grid;gap:4px}.mark i{display:block;height:5px;border-radius:3px;background:var(--gold)}
+.mark i:nth-child(1){width:28px}.mark i:nth-child(2){width:21px;margin-left:3px}.mark i:nth-child(3){width:14px;margin-left:7px}
+.top h1{font-size:44px;font-weight:700;margin-top:14px}
+.top p{font-size:20px;color:#CFE5DF;text-align:right;max-width:520px;line-height:1.4}
+
+.ipad{width:1560px;height:860px;border-radius:48px;background:#0b0f0e;padding:22px;box-shadow:0 40px 90px rgba(0,0,0,.45),inset 0 0 0 2px #2a302e}
+.screen{width:100%;height:100%;border-radius:28px;background:var(--ground);overflow:hidden;display:flex}
+.side{width:250px;background:var(--surface);border-right:1px solid var(--line);padding:26px 20px}
+.side .brand{color:var(--brand-dark);font-size:20px;margin-bottom:30px}
+.side .masjid{font-size:15px;font-weight:700}.side .loc{font-size:13px;color:var(--ink-3);margin-bottom:26px}
+.nav div{font-size:15px;padding:10px 12px;border-radius:10px;color:var(--ink-2);margin-bottom:4px}
+.nav .on{background:var(--brand-soft);color:var(--brand-dark);font-weight:700}
+.main{flex:1;padding:24px 28px;display:flex;flex-direction:column}
+.head{display:flex;justify-content:space-between;align-items:center;margin-bottom:16px}
+.head h2{font-size:26px}.head .sub{font-size:14px;color:var(--ink-3);margin-top:2px}
+.pill{display:inline-flex;align-items:center;gap:6px;font-size:14px;font-weight:700;padding:7px 14px;border-radius:999px}
+.pill.good{background:var(--good-soft);color:var(--good)}
+.grid{display:grid;grid-template-columns:120px repeat(3,1fr);gap:10px;flex:1}
+.colh{font-size:14px;font-weight:700;color:var(--ink-2);padding:0 4px 2px;align-self:end}
+.colh span{display:block;font-weight:400;color:var(--ink-3);font-size:12.5px}
+.rowh{font-size:15px;font-weight:700;align-self:center;color:var(--ink-2)}
+.rowh span{display:block;font-weight:400;font-size:12.5px;color:var(--ink-3)}
+.cell{background:var(--surface);border-radius:14px;padding:11px 13px;border:1px solid var(--line);display:flex;flex-direction:column;justify-content:space-between;position:relative}
+.cell.peak{border:1.5px solid var(--gold);background:linear-gradient(0deg,#fff,#FFFBF2)}
+.camp{font-size:15px;font-weight:700;line-height:1.2}
+.kind{font-size:12px;color:var(--ink-3);margin-top:2px}
+.att{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--ink-2);margin-top:8px}
+.att .track{flex:1;height:6px;border-radius:3px;background:#EEF0EF;overflow:hidden}
+.att .track b{display:block;height:100%;border-radius:3px;background:var(--brand)}
+.att span{min-width:62px;text-align:right}
+.tag{position:absolute;top:10px;right:10px;font-size:11px;font-weight:700;color:#8A6416;background:var(--gold-soft);padding:3px 8px;border-radius:999px}
+.foot{display:flex;gap:26px;font-size:13px;color:var(--ink-3);margin-top:12px;align-items:center}
+.foot .k{display:flex;align-items:center;gap:8px}
+.sw{width:26px;height:6px;border-radius:3px;background:var(--brand)}
+.sw.gold{width:16px;height:16px;border-radius:5px;border:1.5px solid var(--gold);background:#FFFBF2}
+</style></head>
+<body>
+<div class="top">
+  <div><div class="brand"><div class="mark"><i></i><i></i><i></i></div>Sufuf</div>
+  <h1>Appeals timed to the busiest prayers</h1></div>
+  <p>Footfall history shows when the masjid is fullest, so the committee books its biggest appeals where the most people will hear them.<br><span style="font-size:15px;color:#8FB9AE">Illustrative mockup. Masjid, campaigns and figures are made up.</span></p>
+</div>
+<div class="ipad"><div class="screen">
+  <div class="side">
+    <div class="brand"><div class="mark"><i></i><i></i><i></i></div>Sufuf</div>
+    <div class="masjid">Masjid Al-Rahma</div><div class="loc">Riverside &middot; Committee</div>
+    <div class="nav"><div>Live occupancy</div><div>Footfall history</div><div class="on">Campaign calendar</div><div>Energy</div><div>Settings</div></div>
+  </div>
+  <div class="main">
+    <div class="head">
+      <div><h2>Donation campaigns &middot; this weekend</h2><div class="sub">Expected attendance from the last 8 weeks of footfall at each prayer</div></div>
+      <span class="pill good">&#10003; Fully booked &middot; 15 of 15 slots</span>
+    </div>
+    <div class="grid">
+      <div></div>
+      <div class="colh">Friday<span>4 December</span></div>
+      <div class="colh">Saturday<span>5 December</span></div>
+      <div class="colh">Sunday<span>6 December</span></div>
+
+      <div class="rowh">Fajr<span>06:45</span></div>
+      <div class="cell"><div><div class="camp">Masjid running costs</div><div class="kind">Collection box</div></div><div class="att"><div class="track"><b style="width:5%"></b></div><span>~40</span></div></div>
+      <div class="cell"><div><div class="camp">Masjid running costs</div><div class="kind">Collection box</div></div><div class="att"><div class="track"><b style="width:8%"></b></div><span>~65</span></div></div>
+      <div class="cell"><div><div class="camp">Madrasa books fund</div><div class="kind">Short reminder</div></div><div class="att"><div class="track"><b style="width:7%"></b></div><span>~55</span></div></div>
+
+      <div class="rowh">Dhuhr<span>Fri: Jumu'ah</span></div>
+      <div class="cell peak"><span class="tag">Peak</span><div><div class="camp">Roof repair appeal</div><div class="kind">Main appeal after khutbah &middot; both jamaa'ahs</div></div><div class="att"><div class="track"><b style="width:100%"></b></div><span>~1,230</span></div></div>
+      <div class="cell"><div><div class="camp">Winter heating fund</div><div class="kind">Collection box</div></div><div class="att"><div class="track"><b style="width:10%"></b></div><span>~120</span></div></div>
+      <div class="cell"><div><div class="camp">Local food bank</div><div class="kind">Collection box</div></div><div class="att"><div class="track"><b style="width:12%"></b></div><span>~150</span></div></div>
+
+      <div class="rowh">Asr<span>14:15</span></div>
+      <div class="cell"><div><div class="camp">Masjid running costs</div><div class="kind">Collection box</div></div><div class="att"><div class="track"><b style="width:7%"></b></div><span>~85</span></div></div>
+      <div class="cell"><div><div class="camp">Madrasa books fund</div><div class="kind">After weekend classes</div></div><div class="att"><div class="track"><b style="width:15%"></b></div><span>~190</span></div></div>
+      <div class="cell"><div><div class="camp">Madrasa books fund</div><div class="kind">After weekend classes</div></div><div class="att"><div class="track"><b style="width:14%"></b></div><span>~170</span></div></div>
+
+      <div class="rowh">Maghrib<span>16:01</span></div>
+      <div class="cell"><div><div class="camp">Winter heating fund</div><div class="kind">Short reminder</div></div><div class="att"><div class="track"><b style="width:18%"></b></div><span>~220</span></div></div>
+      <div class="cell peak"><span class="tag">Busiest Sat</span><div><div class="camp">Orphan sponsorship</div><div class="kind">Guest speaker appeal</div></div><div class="att"><div class="track"><b style="width:29%"></b></div><span>~360</span></div></div>
+      <div class="cell"><div><div class="camp">Local food bank</div><div class="kind">Short reminder</div></div><div class="att"><div class="track"><b style="width:21%"></b></div><span>~260</span></div></div>
+
+      <div class="rowh">Isha<span>17:45</span></div>
+      <div class="cell"><div><div class="camp">Youth centre fund</div><div class="kind">After youth circle</div></div><div class="att"><div class="track"><b style="width:15%"></b></div><span>~180</span></div></div>
+      <div class="cell"><div><div class="camp">Masjid running costs</div><div class="kind">Collection box</div></div><div class="att"><div class="track"><b style="width:16%"></b></div><span>~200</span></div></div>
+      <div class="cell peak"><span class="tag">Busiest Sun</span><div><div class="camp">Roof repair appeal</div><div class="kind">Progress update and appeal</div></div><div class="att"><div class="track"><b style="width:25%"></b></div><span>~310</span></div></div>
+    </div>
+    <div class="foot">
+      <div class="k"><span class="sw"></span>Expected attendance (bar scaled to the busiest slot)</div>
+      <div class="k"><span class="sw gold"></span>Busiest slot of the day, main appeals booked here</div>
+    </div>
+  </div>
+</div></div>
+</body></html>
