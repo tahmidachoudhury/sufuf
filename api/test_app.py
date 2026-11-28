@@ -1,0 +1,235 @@
+import logging
+import sqlite3
+
+import pytest
+from fastapi.testclient import TestClient
+
+from api.app import create_app
+
+CAMERA = {"X-API-Key": "camera-secret"}
+ADMIN = {"X-API-Key": "admin-secret"}
+
+
+@pytest.fixture
+def db_path(tmp_path):
+    return str(tmp_path / "test.db")
+
+
+@pytest.fixture
+def client(db_path):
+    c = TestClient(create_app(db_path, camera_key="camera-secret", admin_key="admin-secret"))
+    r = c.put("/api/v1/masjids/east", json={"name": "East Masjid", "capacity": 10}, headers=ADMIN)
+    assert r.status_code == 200
+    return c
+
+
+def events(*items):
+    """(direction, timestamp) or (direction, timestamp, event_id)."""
+    out = []
+    for item in items:
+        e = {"direction": item[0], "timestamp": item[1]}
+        if len(item) > 2:
+            e["event_id"] = item[2]
+        out.append(e)
+    return {"camera_id": "main-door", "events": out}
+
+
+def count(client):
+    return client.get("/api/v1/masjids/east/occupancy").json()["count"]
+
+
+def post(client, *items):
+    return client.post("/api/v1/masjids/east/events", headers=CAMERA, json=events(*items))
+
+
+def test_posting_events_updates_occupancy(client):
+    r = post(client, ("in", "2026-11-28T12:00:00.100Z"), ("in", "2026-11-28T12:00:00.200Z"), ("out", "2026-11-28T12:00:01Z"))
+    assert r.status_code == 200
+    assert r.json()["accepted"] == 3
+    occ = client.get("/api/v1/masjids/east/occupancy").json()
+    assert (occ["count"], occ["capacity"], occ["percent"], occ["status"]) == (1, 10, 10, "open")
+
+
+def test_count_is_clamped_at_zero_and_warns(client, caplog):
+    with caplog.at_level(logging.WARNING, logger="sufuf.api"):
+        post(client, ("out", "2026-11-28T12:00:00Z"))
+    assert count(client) == 0
+    assert "exit with nobody inside" in caplog.text
+
+
+def test_a_retried_event_is_not_counted_twice(client):
+    post(client, ("in", "2026-11-28T12:00:00.500Z"))
+    assert post(client, ("in", "2026-11-28T12:00:00.500Z")).json()["duplicates"] == 1
+    # The same instant written differently is still the same event.
+    post(client, ("in", "2026-11-28T13:00:00.500+01:00"))
+    assert count(client) == 1
+
+
+def test_without_event_id_same_camera_and_instant_is_a_duplicate_whatever_the_direction(client):
+    post(client, ("in", "2026-11-28T12:00:00.500Z"))
+    assert post(client, ("out", "2026-11-28T12:00:00.500Z")).json()["duplicates"] == 1
+    assert count(client) == 1
+
+
+def test_two_people_on_the_same_frame_both_count_with_event_ids(client):
+    r = post(client, ("in", "2026-11-28T12:00:00.500Z", "track-7"), ("in", "2026-11-28T12:00:00.500Z", "track-8"))
+    assert r.json()["accepted"] == 2
+    assert count(client) == 2
+    # A retry of the same crossing, same event_id, is still a duplicate.
+    assert post(client, ("in", "2026-11-28T12:00:00.500Z", "track-7")).json()["duplicates"] == 1
+    assert count(client) == 2
+
+
+def test_two_crossings_less_than_a_millisecond_apart_both_count(client):
+    post(client, ("in", "2026-11-28T12:00:00.120100Z"), ("in", "2026-11-28T12:00:00.120900Z"))
+    assert count(client) == 2
+
+
+def test_crossings_arriving_out_of_order_are_counted_in_time_order(client):
+    # The exit reaches the API before the entry it follows.
+    post(client, ("out", "2026-11-28T12:00:02Z"))
+    post(client, ("in", "2026-11-28T12:00:01Z"))
+    assert count(client) == 0
+
+
+def test_an_entry_and_an_exit_at_the_same_instant_give_the_same_count_in_either_order(db_path, tmp_path):
+    first = TestClient(create_app(db_path, camera_key="camera-secret", admin_key="admin-secret"))
+    first.put("/api/v1/masjids/a", json={"name": "A", "capacity": 10}, headers=ADMIN)
+    first.post("/api/v1/masjids/a/events", headers=CAMERA, json=events(("in", "2026-11-28T12:00:00Z", "e1")))
+    first.post("/api/v1/masjids/a/events", headers=CAMERA, json=events(("out", "2026-11-28T12:00:00Z", "e2")))
+    second = TestClient(create_app(str(tmp_path / "other.db"), camera_key="camera-secret", admin_key="admin-secret"))
+    second.put("/api/v1/masjids/a", json={"name": "A", "capacity": 10}, headers=ADMIN)
+    second.post("/api/v1/masjids/a/events", headers=CAMERA, json=events(("out", "2026-11-28T12:00:00Z", "e2")))
+    second.post("/api/v1/masjids/a/events", headers=CAMERA, json=events(("in", "2026-11-28T12:00:00Z", "e1")))
+    a = first.get("/api/v1/masjids/a/occupancy").json()["count"]
+    b = second.get("/api/v1/masjids/a/occupancy").json()["count"]
+    assert a == b == 0
+
+
+def test_a_camera_clock_running_ahead_cannot_bring_back_an_entry_cleared_by_a_reset(client):
+    # Received before the reset, but stamped in the future by a fast clock.
+    post(client, ("in", "2999-01-01T00:00:00Z", "early"))
+    client.post("/api/v1/masjids/east/reset", headers=ADMIN)
+    post(client, ("in", "2999-01-01T00:00:01Z", "after"))
+    assert count(client) == 1
+
+
+def test_a_late_crossing_from_before_a_reset_is_kept_but_not_counted(client):
+    client.post("/api/v1/masjids/east/reset", headers=ADMIN)
+    r = post(client, ("in", "2000-01-01T00:00:00Z"))
+    assert r.json()["accepted"] == 1
+    assert r.json()["before_reset"] == 1
+    assert count(client) == 0
+    post(client, ("in", "2999-01-01T00:00:00Z"))
+    assert count(client) == 1
+
+
+def test_status_follows_the_displayed_percentage(db_path):
+    c = TestClient(create_app(db_path, camera_key="camera-secret", admin_key="admin-secret"))
+    c.put("/api/v1/masjids/big", json={"name": "Big", "capacity": 600}, headers=ADMIN)
+    stamps = [f"2026-11-28T12:00:{i // 1000:02d}.{i % 1000:03d}Z" for i in range(419)]
+    c.post("/api/v1/masjids/big/events", headers=CAMERA,
+           json={"camera_id": "d", "events": [{"direction": "in", "timestamp": t} for t in stamps]})
+    occ = c.get("/api/v1/masjids/big/occupancy").json()
+    # 419 / 600 is 69.8%: shown as 70%, so it must read busy, not open.
+    assert (occ["count"], occ["percent"], occ["status"]) == (419, 70, "busy")
+
+
+def test_status_thresholds(client):
+    stamps = [f"2026-11-28T12:00:{s:02d}Z" for s in range(9)]
+    post(client, *[("in", t) for t in stamps[:7]])
+    assert client.get("/api/v1/masjids/east/occupancy").json()["status"] == "busy"
+    post(client, *[("in", t) for t in stamps[7:]])
+    assert client.get("/api/v1/masjids/east/occupancy").json()["status"] == "full"
+
+
+def test_keys_are_checked(client):
+    batch = events(("in", "2026-11-28T12:00:00Z"))
+    assert client.post("/api/v1/masjids/east/events", json=batch).status_code == 401
+    assert client.post("/api/v1/masjids/east/events", headers={"X-API-Key": "wrong"}, json=batch).status_code == 401
+    # The camera key cannot do admin work.
+    assert client.post("/api/v1/masjids/east/reset", headers=CAMERA).status_code == 401
+    assert client.put("/api/v1/masjids/x", headers=CAMERA, json={"name": "X", "capacity": 5}).status_code == 401
+
+
+def test_with_no_keys_configured_nothing_can_write_and_it_says_so(tmp_path, caplog):
+    with caplog.at_level(logging.WARNING, logger="sufuf.api"):
+        c = TestClient(create_app(str(tmp_path / "t.db"), camera_key="", admin_key=""))
+    assert "is not set" in caplog.text
+    r = c.put("/api/v1/masjids/x", headers={"X-API-Key": "anything"}, json={"name": "X", "capacity": 5})
+    assert r.status_code == 401
+
+
+def test_unknown_masjid_is_404(client):
+    assert client.get("/api/v1/masjids/nowhere/occupancy").json() == {"error": "masjid_not_found"}
+    r = client.post("/api/v1/masjids/nowhere/events", headers=CAMERA, json=events(("in", "2026-11-28T12:00:00Z")))
+    assert r.status_code == 404
+
+
+def test_unknown_route_has_the_same_error_shape(client):
+    r = client.get("/api/v1/nothing-here")
+    assert r.status_code == 404
+    assert r.json() == {"error": "not_found"}
+
+
+def test_bad_payload_is_400(client):
+    assert post(client, ("sideways", "2026-11-28T12:00:00Z")).status_code == 400
+    assert client.put("/api/v1/masjids/y", headers=ADMIN, json={"name": "Y", "capacity": 0}).status_code == 400
+
+
+def test_a_huge_capacity_is_a_clean_400(client):
+    r = client.put("/api/v1/masjids/h", headers=ADMIN, json={"name": "H", "capacity": 9223372036854775808})
+    assert r.status_code == 400
+
+
+def test_a_browser_page_may_post_with_its_key(client):
+    r = client.options(
+        "/api/v1/masjids/east/events",
+        headers={
+            "Origin": "https://engine.example",
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "content-type,x-api-key",
+        },
+    )
+    assert r.status_code == 200
+    assert "POST" in r.headers.get("access-control-allow-methods", "")
+    assert "x-api-key" in r.headers.get("access-control-allow-headers", "").lower()
+
+
+def test_an_impossible_number_is_a_clean_400(client):
+    body = '{"name": "Z", "capacity": 5, "latitude": 1e999}'
+    r = client.put("/api/v1/masjids/z", headers={**ADMIN, "Content-Type": "application/json"}, content=body)
+    assert r.status_code == 400
+    assert r.json()["error"] == "bad_request"
+
+
+def test_reset_and_list(client):
+    post(client, ("in", "2999-01-01T00:00:00Z"))
+    assert client.post("/api/v1/masjids/east/reset", headers=ADMIN).json()["count"] == 0
+    listing = client.get("/api/v1/masjids").json()["masjids"]
+    assert [m["masjid_id"] for m in listing] == ["east"]
+
+
+def test_public_reads_allow_cross_origin(client):
+    r = client.get("/api/v1/masjids/east/occupancy", headers={"Origin": "https://some-masjid.org"})
+    assert r.headers.get("access-control-allow-origin") == "*"
+
+
+def test_a_database_from_another_version_is_refused(tmp_path):
+    path = tmp_path / "old.db"
+    old = sqlite3.connect(path)
+    old.execute("create table events (id integer primary key)")
+    old.commit()
+    old.close()
+    with pytest.raises(RuntimeError, match="another version"):
+        create_app(str(path), camera_key="c", admin_key="a")
+
+
+def test_the_count_survives_a_restart(client, db_path):
+    post(client, ("in", "2026-11-28T12:00:00Z"), ("in", "2026-11-28T12:00:01Z"))
+    again = TestClient(create_app(db_path, camera_key="camera-secret", admin_key="admin-secret"))
+    assert again.get("/api/v1/masjids/east/occupancy").json()["count"] == 2
+
+
+def test_healthz(client):
+    assert client.get("/healthz").json() == {"status": "ok"}

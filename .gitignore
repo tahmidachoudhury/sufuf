@@ -8,3 +8,5 @@ target/
 *.mp4
 *.avi
 .DS_Store
+*.db
+.pytest_cache/
