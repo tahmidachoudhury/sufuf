@@ -1,0 +1,20 @@
+# Video source: a webcam index (0), a file path, or a stream URL (rtsp://... or an http:// MJPEG feed).
+source: 0
+
+# Counting line in normalised coordinates (0..1). "inside" is the side that counts as in,
+# looking from the first point to the second. Set by --calibrate once #13 lands.
+counting_line:
+  line: [[0.1, 0.55], [0.9, 0.55]]
+  inside: left
+
+masjid_id: east-london
+camera_id: main-door
+
+# Leave key empty here and set SUFUF_API_KEY in the environment instead.
+api:
+  url: http://localhost:3000/api/v1
+  key: ""
+
+# Filled in once ADR 0001 picks the detector.
+detector:
+  confidence: 0.4
