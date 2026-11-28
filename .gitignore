@@ -10,3 +10,4 @@ target/
 .DS_Store
 *.db
 .pytest_cache/
+*.pt
