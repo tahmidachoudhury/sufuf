@@ -18,3 +18,9 @@ api:
 # Filled in once ADR 0001 picks the detector.
 detector:
   confidence: 0.4
+
+# Tracking (#12), in pixels and frames. Defaults to be tuned in #16.
+tracker:
+  max_distance: 80   # furthest a person can move between frames and keep their ID
+  max_missed: 15     # frames a hidden person keeps their ID
+  history: 30        # recent positions kept per track
