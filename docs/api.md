@@ -5,7 +5,7 @@ Version 1. Base path `/api/v1`. All times are ISO 8601 in UTC. The running API a
 ## Plugging in the engine
 
 1. An admin creates the masjid once, with its capacity (`PUT /api/v1/masjids/{masjid_id}`, admin key). Until then, posting events for it returns `404`.
-2. The engine posts each crossing to `POST /api/v1/masjids/{masjid_id}/events` with the camera key, giving every crossing its own `event_id`. Track and frame numbers start again from zero when the engine restarts, so start each id with a session id drawn when the engine starts (a UUID): otherwise, after a restart, real crossings are rejected as duplicates of old ones.
+2. The engine posts each crossing to `POST /api/v1/masjids/{masjid_id}/events` with the camera key, giving every crossing its own `event_id`: a session id drawn when the engine starts, then a running number. The id must say nothing about the person, so no track number goes in it (see docs/privacy.md), and the session id keeps a restart from reusing old ids, which would get real crossings rejected as duplicates.
 3. If a request fails on the network or with a `5xx`, the engine sends the same batch again: duplicates are recognised and not counted twice. A `4xx` is not retried: fix the request instead.
 
 ```python
@@ -19,7 +19,7 @@ SESSION = uuid.uuid4().hex[:8]  # drawn once, when the engine starts
 # The real time of the crossing, never a fixed date: after a reset, an older
 # timestamp is kept but not counted.
 now = datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
-crossing = {"direction": "in", "timestamp": now, "event_id": f"{SESSION}-track-42-frame-1830"}
+crossing = {"direction": "in", "timestamp": now, "event_id": f"{SESSION}-000001"}  # then -000002...
 r = httpx.post(f"{API}/api/v1/masjids/east-london/events",
                headers={"X-API-Key": CAMERA_KEY},
                json={"camera_id": "main-door", "events": [crossing]})
@@ -57,14 +57,14 @@ Camera or admin key. Sends one or more crossings (up to 500 per request).
 {
   "camera_id": "main-door",
   "events": [
-    { "direction": "in", "timestamp": "2026-11-28T12:30:05.120Z", "event_id": "3f9a1c2e-track-42-frame-1830" },
-    { "direction": "out", "timestamp": "2026-11-28T12:30:07.480Z", "event_id": "3f9a1c2e-track-17-frame-1888" }
+    { "direction": "in", "timestamp": "2026-11-28T12:30:05.120Z", "event_id": "3f9a1c2e-000041" },
+    { "direction": "out", "timestamp": "2026-11-28T12:30:07.480Z", "event_id": "3f9a1c2e-000042" }
   ]
 }
 ```
 
 - **One event per crossing**, not a running total, so the events can be audited and replayed later.
-- **`event_id`** (recommended): one id per crossing, unique for good for that camera: a session id drawn when the engine starts, then the track number and the frame. A crossing already received with the same camera and `event_id` is a duplicate and is not counted again. Without `event_id`, the duplicate check uses the camera and the timestamp, so two people crossing on the same frame would count once: send an `event_id`.
+- **`event_id`** (recommended): one id per crossing, unique for good for that camera: a session id drawn when the engine starts, then a running number, with no track number in it. A crossing already received with the same camera and `event_id` is a duplicate and is not counted again. Without `event_id`, the duplicate check uses the camera and the timestamp, so two people crossing on the same frame would count once: send an `event_id`.
 - **Timestamps**: at least millisecond precision. Up to the microsecond is kept as sent; anything finer is cut to the microsecond.
 - **Order does not matter.** The count is replayed from the crossings in time order, so crossings that arrive late or out of order still land in the right place. At the same instant, entries come before exits. It never goes below zero; an exit with nobody inside is logged and ignored.
 - **After a reset**, a crossing counts only if it both happened and reached the server after the reset. Crossings from before it are kept for the record but not counted. The reset time is the server's clock, so the camera's clock should be set correctly (network time).

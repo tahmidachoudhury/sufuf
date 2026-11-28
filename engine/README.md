@@ -37,6 +37,7 @@ curl -L -o yolov8n.pt https://github.com/ultralytics/assets/releases/download/v8
 ```
 python -m engine --config engine/config.yaml           # headless
 python -m engine --config engine/config.yaml --debug   # local window with the overlay; q or Esc quits
+python -m engine --config engine/config.yaml --debug --raw   # the same over the real image: your own screen only
 ```
 
 `source` in `config.yaml` takes a webcam index (`0`), a video file path, or a stream URL (`rtsp://...`, or an `http://` MJPEG feed from a phone camera app). A file plays to the end and the engine exits. A webcam or stream that drops after working is reopened with backoff, from 0.5 seconds up to 10. A source that never opens (wrong index, bad URL, misspelt path) exits with an error.
@@ -91,7 +92,7 @@ The clips folder holds the videos and `ground_truth.csv` (`clip,in_count,out_cou
 
 ## Privacy
 
-Frames never leave the process. The debug window is local only, and nothing is written to disk.
+Frames never leave the process and nothing is written to disk. The debug window is local only, and private by default: nothing from the camera is shown, only a plain background with each detected person as a solid silhouette, the line, the tracks and the counts, so it can be projected. `--debug --raw` shows the camera image itself, for setting up on your own screen only. Stream passwords in `source` are kept out of the engine's own logs. `detector.model` must be a weights file on the device or the bare name of official weights such as `yolov8n.pt`: a URL, which ultralytics would use as a remote inference server, is refused. Stream URLs need an OpenCV built with FFmpeg, as the pip wheels are. See docs/privacy.md.
 
 ## Tests
 

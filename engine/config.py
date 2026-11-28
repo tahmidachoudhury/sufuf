@@ -36,9 +36,20 @@ def save_counting_line(path, line):
     os.replace(tmp, path)
 
 
+def read_yaml(path):
+    """The file's YAML. A syntax error names the line but never quotes it: the line may hold a
+    stream URL with its password, and the message ends up on screen (#17)."""
+    try:
+        return yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
+    except yaml.YAMLError as error:
+        mark = getattr(error, "problem_mark", None)
+        where = f" near line {mark.line + 1}" if mark else ""
+        raise ValueError(f"{path} is not valid YAML{where}: check its quotes and indentation") from None
+
+
 def load_source(path):
     """Only the video source, for calibrating a config that has no valid counting line yet."""
-    raw = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
+    raw = read_yaml(path)
     if not isinstance(raw, dict):
         raise ValueError(f"{path} must be a YAML mapping")
     return parse_source(raw.get("source", 0))
@@ -87,7 +98,7 @@ def _is_point(p):
 
 
 def load(path):
-    raw = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
+    raw = read_yaml(path)
     if not isinstance(raw, dict):
         raise ValueError(f"{path} must be a YAML mapping")
     for section in ("counting_line", "api", "detector", "tracker", "counting"):

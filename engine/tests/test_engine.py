@@ -115,7 +115,7 @@ class FakeCapture:
 
     script = []
 
-    def __init__(self, _source):
+    def __init__(self, _source, *_backend):
         self.step = FakeCapture.script.pop(0)
 
     def isOpened(self):

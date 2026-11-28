@@ -294,12 +294,12 @@ class EventSenderTests(unittest.TestCase):
 
     def test_sends_event_id_when_given(self) -> None:
         sender = self.make_sender(batch_size=2, flush_interval=1.0)
-        sender.enqueue("in", "2026-11-28T12:30:05Z", event_id="3f9a1c2e-000001-track-4")
+        sender.enqueue("in", "2026-11-28T12:30:05Z", event_id="3f9a1c2e-000001")
         sender.enqueue("out", "2026-11-28T12:30:06Z")
 
         self.assertTrue(sender.wait_until_empty(timeout=2))
         events = self.api.requests[0]["payload"]["events"]
-        self.assertEqual(events[0]["event_id"], "3f9a1c2e-000001-track-4")
+        self.assertEqual(events[0]["event_id"], "3f9a1c2e-000001")
         self.assertNotIn("event_id", events[1])
 
     def test_rejects_empty_event_id(self) -> None:

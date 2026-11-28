@@ -14,15 +14,15 @@ Even though nothing is recorded, looking at live video of people is still proces
 
 ## What is kept and sent
 
-Only counting events leave the engine: a timestamp, a direction (in or out) and the masjid it belongs to. The API turns these into a live count.
+Only counting events leave the engine: a timestamp, a direction (in or out), the masjid and camera they belong to, and an event id. The event id is a random session id and a running number, so the API can recognise a resent event; it carries no track number and nothing about the person. The API turns these events into a live count.
 
 | Data | Kept? | Sent? |
 | --- | --- | --- |
 | Camera frames | No, discarded after counting | Never |
 | Faces, clothing, height or any other description of a person | Never produced | Never |
 | Identity of a person | Never produced | Never |
-| Short-lived track numbers used to follow a person across a few frames | Only in memory, while the person is in view | Never |
-| Crossing events (time, direction, masjid) | Yes | Yes, to the API |
+| Short-lived track numbers used to follow a person across a few frames | Only in memory, while the person is in view, and on the local debug window | Never |
+| Crossing events (time, direction, masjid, camera, event id) | Yes, in the API's database | Yes, to the API |
 | Live count and capacity | Yes | Yes, to the status page |
 
 ## What Sufuf never does
@@ -34,12 +34,26 @@ Only counting events leave the engine: a timestamp, a direction (in or out) and 
 
 ## Debug mode
 
-During development and the hackathon demo, a debug view can show the camera image with the doorway line drawn on it.
+During development and the hackathon demo, a debug window shows what the engine sees: the doorway line, the people it detects and the running counts.
 
-- It is off by default and has to be switched on explicitly.
+- It is off by default and has to be switched on explicitly (`--debug`).
 - It is local only: the image is shown on the device's own screen and is never sent anywhere.
-- When it is projected or shown to an audience, faces are blurred or people are shown as silhouettes.
-- No footage of real worshippers is committed to this repository (see CLAUDE.md).
+- It is private by default, so it can be projected: nothing from the camera is shown. The window is a plain background with each detected person drawn as a solid box (a silhouette), the doorway line, the tracks and the counts. Someone the detector misses is simply not drawn. Only `--raw` and `--calibrate` show the real image.
+- `--raw` shows the camera image itself, to set the engine up on your own screen. It warns in the log and must never be projected.
+- Calibration (`--calibrate`) shows one raw frame to the operator, on the device's own screen, warns in the log, and saves only the line. It cannot be combined with `--debug`.
+- No footage of real worshippers is committed to this repository (see CLAUDE.md), and git ignores the usual video formats (`.mp4`, `.avi`, `.mov`, `.mkv`, `.m4v`, `.webm`, `.3gp`).
+
+## The phone as the camera
+
+For the demo a phone streams its camera to the engine over the local network (#19), as plain HTTP. Anyone on the same network who knows the address could open that stream, so the laptop joins the phone's own hotspot and is the only device on it. If the camera app offers a password, set one: the engine keeps it out of its own logs: a stream is only ever logged as its scheme, host and port, since cameras put passwords in the address (`user:password@`), the query (`?pwd=`) or the path. It opens streams with FFmpeg only, because OpenCV's other backends print the full address when they fail, but FFmpeg's own warnings may still show the address, and so would OpenCV with `OPENCV_VIDEOIO_DEBUG` set, so do not project the engine's terminal.
+
+## Code review
+
+Checked on 28 November 2026, and kept as a test (`engine/tests/test_privacy.py`):
+
+- No frame is written to disk: the engine has no image or video writer.
+- No frame is sent: the engine's only network client is the event sender, which sends the fields in the table above. `detector.model` must be a weights file on the device or the bare name of official weights (`yolov8n.pt`), because ultralytics would send every frame to a remote inference server given as a URL. ultralytics itself downloads the weights on first run and, by default, sends anonymous usage statistics, never images; run `yolo settings sync=False` once on the demo laptop to turn them off.
+- The debug window is drawn with OpenCV on the local screen only, private by default.
 
 ## What a masjid needs to do before going live
 
@@ -64,8 +78,8 @@ A pull request that touches the engine or the API should confirm:
 - [ ] No frame, crop or thumbnail is written to disk, a database or a log outside debug mode.
 - [ ] No frame, crop or thumbnail is sent over the network, in any mode.
 - [ ] Debug mode is off by default and cannot be enabled from the API.
-- [ ] Events sent to the API contain only time, direction and masjid.
-- [ ] Track numbers are not stored or sent.
+- [ ] Events sent to the API contain only time, direction, masjid, camera and an event id made of a session id and a running number.
+- [ ] Track numbers are not stored, logged or sent.
 
 ## Sources
 
