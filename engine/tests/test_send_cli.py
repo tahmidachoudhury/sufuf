@@ -33,8 +33,12 @@ class _Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         self.server.posts.append((self.path, self.headers["X-API-Key"], body))
+        receipt = json.dumps({"accepted": len(body["events"]), "duplicates": 0, "before_reset": 0,
+                              "masjid_id": self.path.split("/")[4]}).encode()
         self.send_response(200)
+        self.send_header("Content-Length", str(len(receipt)))
         self.end_headers()
+        self.wfile.write(receipt)
 
     def log_message(self, *args):
         pass

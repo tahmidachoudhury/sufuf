@@ -7,6 +7,7 @@ import threading
 import time
 import unittest
 
+from engine import event_sender
 from engine.event_sender import EventSender, EventSenderConfig
 
 
@@ -14,6 +15,8 @@ class _FakeApi(ThreadingHTTPServer):
     def __init__(self) -> None:
         super().__init__(("127.0.0.1", 0), _FakeApiHandler)
         self.response_status = 200
+        self.before_reset = 0
+        self.body = None   # None: answer like the real API
         self.response_delay = 0.0
         self.requests: list[dict[str, object]] = []
         self.lock = threading.Lock()
@@ -65,14 +68,23 @@ class _FakeApiHandler(BaseHTTPRequestHandler):
                     "content_type": self.headers["Content-Type"],
                     "payload": payload,
                     "status": status,
+                    "at": time.monotonic(),
                 }
             )
             self.server.request_received.notify_all()
 
         if delay:
             time.sleep(delay)
+        receipt = self.server.body
+        if receipt is None and 200 <= status < 300:
+            receipt = json.dumps({"accepted": len(payload["events"]), "duplicates": 0,
+                                  "before_reset": self.server.before_reset,
+                                  "masjid_id": self.path.split("/")[4]}).encode()
+        receipt = receipt or b""
         self.send_response(status)
+        self.send_header("Content-Length", str(len(receipt)))
         self.end_headers()
+        self.wfile.write(receipt)
 
     def log_message(self, format: str, *args: object) -> None:
         return
@@ -85,6 +97,8 @@ class EventSenderTests(unittest.TestCase):
         self.senders: list[EventSender] = []
 
     def tearDown(self) -> None:
+        self.api.set_response(200)
+        self.api.body = None
         for sender in self.senders:
             try:
                 sender.close(timeout=2)
@@ -241,6 +255,102 @@ class EventSenderTests(unittest.TestCase):
 
         self.assertEqual(config.api_url, self.api.url)
         self.assertEqual(config.api_key, "environment-key")
+
+    def test_a_200_that_is_not_the_api_keeps_the_events(self) -> None:
+        self.api.body = b"<html>Sign in to the venue Wi-Fi</html>"
+        sender = self.make_sender(batch_size=1)
+        sender.enqueue("in", "2026-11-28T12:30:05Z")
+        self.assertTrue(self.api.wait_for_request_count(2))
+        self.assertEqual(sender.pending_count, 1)
+        self.api.body = None
+        self.assertTrue(sender.wait_until_empty(timeout=2))
+
+    def test_receipt_must_acknowledge_every_event(self) -> None:
+        check = event_sender._check_receipt
+        good = {"accepted": 2, "duplicates": 1, "before_reset": 0, "masjid_id": "m"}
+        check(json.dumps(good).encode(), 3, "m")
+        # One thing wrong at a time, on an otherwise complete receipt.
+        # (true + 2 and 4 - 1 both add up to 3: only the type and sign checks catch them)
+        wrong = [{"accepted": True, "duplicates": 2}, {"accepted": "2"}, {"duplicates": -1, "accepted": 4},
+                 {"before_reset": 3}, {"accepted": 1}, {"masjid_id": "other"}]
+        for change in wrong:
+            with self.subTest(change=change), self.assertRaises(event_sender.EventDeliveryError):
+                check(json.dumps({**good, **change}).encode(), 3, "m")
+        for field in good:
+            with self.subTest(missing=field), self.assertRaises(event_sender.EventDeliveryError):
+                check(json.dumps({k: v for k, v in good.items() if k != field}).encode(), 3, "m")
+        for answer in (b"<html>Sign in to the Wi-Fi</html>", b"", b"[]"):
+            with self.subTest(answer=answer), self.assertRaises(event_sender.EventDeliveryError):
+                check(answer, 3, "m")
+
+    def test_warns_when_events_were_stamped_before_the_last_reset(self) -> None:
+        self.api.before_reset = 1
+        sender = self.make_sender(batch_size=1)
+        with self.assertLogs("engine.event_sender", level="WARNING") as logs:
+            sender.enqueue("in", "2026-11-28T12:30:05Z")
+            self.assertTrue(sender.wait_until_empty(timeout=2))
+        self.assertIn("before the masjid's last reset", " ".join(logs.output))
+
+    def test_an_unexpected_error_does_not_kill_the_worker(self) -> None:
+        sender = self.make_sender(batch_size=1)
+        real_send = sender._send_batch
+        calls = []
+
+        def flaky(batch):
+            calls.append(batch)
+            if len(calls) == 1:
+                raise ValueError("Invalid header value")
+            real_send(batch)
+
+        sender._send_batch = flaky
+        with self.assertLogs("engine.event_sender", level="ERROR"):
+            sender.enqueue("in", "2026-11-28T12:30:05Z")
+            self.assertTrue(sender.wait_until_empty(timeout=2))
+        self.assertEqual(len(calls), 2)
+
+    def test_closing_while_the_api_is_down_retries_calmly(self) -> None:
+        self.api.set_response(503)
+        sender = self.make_sender(batch_size=1, initial_backoff=5.0, max_backoff=5.0)
+        sender.enqueue("in", "2026-11-28T12:30:05Z")
+        self.assertTrue(self.api.wait_for_request_count(1))
+        time.sleep(0.3)   # the worker has its 503 and is in the 5 s backoff
+        with self.assertRaises(TimeoutError):
+            sender.close(timeout=1.7)
+        # One try when close() starts, then one every CLOSING_RETRY seconds: neither a busy
+        # loop nor stuck in the 5 s backoff.
+        times = [request["at"] for request in self.api.requests]
+        self.assertGreaterEqual(len(times), 3)
+        self.assertLessEqual(len(times), 6)
+        self.assertTrue(all(later - earlier >= 0.4 for earlier, later in zip(times[1:], times[2:])))
+
+    def test_closing_after_the_api_comes_back_delivers_without_waiting_out_the_backoff(self) -> None:
+        self.api.set_response(503)
+        sender = self.make_sender(batch_size=1, initial_backoff=30.0, max_backoff=30.0)
+        sender.enqueue("in", "2026-11-28T12:30:05Z")
+        self.assertTrue(self.api.wait_for_request_count(1))
+        time.sleep(0.3)   # the worker has its 503 and is in the 30 s backoff
+        self.api.set_response(200)
+        started = time.monotonic()
+        sender.close(timeout=3)
+        self.assertLess(time.monotonic() - started, 2)
+        self.assertEqual(sender.pending_count, 0)
+
+    def test_config_refuses_what_the_api_would_always_refuse(self) -> None:
+        base = {"api_url": self.api.url, "api_key": "k", "masjid_id": "m", "camera_id": "c"}
+        EventSenderConfig(**base, batch_size=500)
+        for change in ({"batch_size": 501}, {"camera_id": "c" * 65}, {"api_key": "key\n"},
+                       {"api_key": " key"}, {"api_key": "key\u2019s"}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                EventSenderConfig(**{**base, **change})
+
+    def test_plain_http_to_another_machine_is_warned_about(self) -> None:
+        base = {"api_key": "k", "masjid_id": "m", "camera_id": "c"}
+        with self.assertLogs("engine.event_sender", level="WARNING"):
+            EventSenderConfig(api_url="http://192.168.1.20:8000", **base)
+        with self.assertNoLogs("engine.event_sender", level="WARNING"):
+            EventSenderConfig(api_url="http://localhost:8000", **base)
+            EventSenderConfig(api_url="http://127.0.0.2:8000", **base)
+            EventSenderConfig(api_url="https://example.trycloudflare.com", **base)
 
     def test_rejects_invalid_event_values(self) -> None:
         sender = self.make_sender()
