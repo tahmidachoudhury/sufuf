@@ -1,0 +1,8 @@
+# CPU-only PyTorch wheels (much smaller than the default CUDA build on Linux and Windows).
+# OpenCV 4.x on purpose: OpenCV 5 moved the HOG people detector out of the main package.
+--extra-index-url https://download.pytorch.org/whl/cpu
+numpy==2.5.4
+opencv-python==4.14.0.94
+torch==2.15.0
+torchvision==0.29.2
+ultralytics==8.4.220
