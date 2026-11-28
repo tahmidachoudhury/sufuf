@@ -27,6 +27,31 @@ Work runs in five phases, tracked as GitHub issues and on the project board:
 4. Deploy: hosted end to end, with a phone camera as the demo input
 5. Slides and research (runs in parallel, not blocked)
 
+## Running the API
+
+From the repository root, with Python 3.11. On macOS or Linux:
+
+```bash
+pip install -r api/requirements.txt -r api/requirements-dev.txt
+SUFUF_CAMERA_KEY=dev-camera SUFUF_ADMIN_KEY=dev-admin uvicorn api.app:app --reload
+```
+
+On Windows (PowerShell):
+
+```powershell
+pip install -r api/requirements.txt -r api/requirements-dev.txt
+$env:SUFUF_CAMERA_KEY = "dev-camera"; $env:SUFUF_ADMIN_KEY = "dev-admin"; uvicorn api.app:app --reload
+```
+
+It serves on http://localhost:8000 (interactive docs at `/docs`). If the keys are not set, the server says so when it starts and every write is refused. Run the tests with `python -m pytest api`. The contract, and how the engine plugs in, is in [docs/api.md](docs/api.md).
+
+With Docker, from the repository root:
+
+```bash
+docker build -f api/Dockerfile -t sufuf-api .
+docker run -p 8000:8000 -e SUFUF_CAMERA_KEY=dev-camera -e SUFUF_ADMIN_KEY=dev-admin -v sufuf-data:/data sufuf-api
+```
+
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). In short: branch off `main`, open a pull request, never push to `main` directly.
