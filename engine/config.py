@@ -1,9 +1,47 @@
 """Load and validate config.yaml."""
 import os
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import yaml
+
+# The counting_line key and every indented or blank line under it, up to the next top-level line.
+_LINE_BLOCK = re.compile(r"^counting_line:[^\n]*\n(?:(?:[ \t]+[^\n]*|[ \t]*)\n)*", re.MULTILINE)
+
+
+def save_counting_line(path, line):
+    """Write a calibrated line, {"line": [[x1, y1], [x2, y2]], "inside": ...}, into config.yaml.
+
+    Only the counting_line block is replaced (comments inside it go too); the rest of the
+    file, comments included, stays as it is. The file is swapped in whole, so a crash part way
+    through never leaves a truncated config.
+    """
+    (x1, y1), (x2, y2) = line["line"]
+    block = (f"counting_line:\n  line: [[{x1:.4f}, {y1:.4f}], [{x2:.4f}, {y2:.4f}]]\n"
+             f"  inside: {line['inside']}\n\n")
+    path = Path(path)
+    text = path.read_text(encoding="utf-8")
+    if not text.endswith("\n"):
+        text += "\n"
+    if _LINE_BLOCK.search(text):
+        text = _LINE_BLOCK.sub(lambda _m: block, text, count=1)
+    else:
+        text = text.rstrip("\n") + "\n\n" + block
+    load_text = yaml.safe_load(text)   # refuse to write a file that no longer parses
+    if not isinstance(load_text, dict) or load_text.get("counting_line", {}).get("inside") != line["inside"]:
+        raise ValueError(f"could not update counting_line in {path}")
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def load_source(path):
+    """Only the video source, for calibrating a config that has no valid counting line yet."""
+    raw = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
+    if not isinstance(raw, dict):
+        raise ValueError(f"{path} must be a YAML mapping")
+    return parse_source(raw.get("source", 0))
 
 
 @dataclass
