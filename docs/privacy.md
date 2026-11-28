@@ -24,6 +24,7 @@ Only counting events leave the engine: a timestamp, a direction (in or out), the
 | Short-lived track numbers used to follow a person across a few frames | Only in memory, while the person is in view, and on the local debug window | Never |
 | Crossing events (time, direction, masjid, camera, event id) | Yes, in the API's database | Yes, to the API |
 | Live count and capacity | Yes | Yes, to the status page |
+| Attendance history: entries, exits and peak per hour or per day | Worked out from the crossing events | Yes, public, never finer than one hour |
 
 ## What Sufuf never does
 
