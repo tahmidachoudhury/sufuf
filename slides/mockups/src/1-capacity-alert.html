@@ -1,0 +1,126 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Sufuf capacity alert</title>
+<style>
+:root{
+  --brand:#0E6B5C; --brand-dark:#0A3F37; --brand-soft:#E3F0EC; --gold:#C99A3B;
+  --ink:#16201E; --ink-2:#4B5754; --ink-3:#7C8784; --line:#E4E7E5; --surface:#FFFFFF; --ground:#F4F6F5;
+  --critical:#B3261E; --critical-soft:#FCE9E7; --good:#1D7A45; --good-soft:#E4F3EA;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:1920px;height:1080px;overflow:hidden}
+body{font-family:"Segoe UI",-apple-system,system-ui,sans-serif;color:var(--ink);
+  background:radial-gradient(1200px 800px at 75% 40%,#13806E 0%,#0A3F37 70%);display:flex;align-items:center}
+.caption{width:760px;padding-left:150px;color:#fff}
+.brand{display:flex;align-items:center;gap:14px;font-size:30px;font-weight:700;letter-spacing:.5px;margin-bottom:56px}
+.mark{display:grid;gap:5px}
+.mark i{display:block;height:6px;border-radius:3px;background:var(--gold)}
+.mark i:nth-child(1){width:34px}.mark i:nth-child(2){width:26px;margin-left:4px}.mark i:nth-child(3){width:18px;margin-left:8px}
+.caption h1{font-size:64px;line-height:1.08;font-weight:700;margin-bottom:28px}
+.caption p{font-size:26px;line-height:1.45;color:#CFE5DF;max-width:560px}
+.caption .note{margin-top:40px;font-size:18px;color:#8FB9AE}
+
+.stage{flex:1;display:flex;justify-content:center;padding-right:120px}
+.phone{width:440px;height:920px;border-radius:68px;background:#0b0f0e;padding:14px;
+  box-shadow:0 40px 90px rgba(0,0,0,.45),inset 0 0 0 2px #2a302e;position:relative}
+.screen{width:100%;height:100%;border-radius:55px;background:var(--ground);overflow:hidden;position:relative}
+.island{position:absolute;top:12px;left:50%;transform:translateX(-50%);width:122px;height:36px;border-radius:20px;background:#000;z-index:5}
+.status{height:58px;display:flex;justify-content:space-between;align-items:center;padding:8px 34px 0 40px;font-size:16px;font-weight:600}
+.status .icons{display:flex;gap:6px;align-items:center}
+.bars{display:flex;gap:2px;align-items:flex-end}.bars b{width:3.5px;background:var(--ink);border-radius:1px}
+.batt{width:26px;height:12px;border:1.5px solid var(--ink);border-radius:4px;padding:1.5px}.batt b{display:block;height:100%;width:70%;background:var(--ink);border-radius:1.5px}
+
+.notif{position:absolute;top:56px;left:12px;right:12px;z-index:4;background:rgba(255,255,255,.94);
+  backdrop-filter:blur(20px);border-radius:24px;padding:14px 16px;display:flex;gap:12px;box-shadow:0 12px 30px rgba(0,0,0,.18)}
+.appicon{width:38px;height:38px;border-radius:9px;background:var(--brand);display:grid;place-content:center;gap:3px;flex:none}
+.appicon i{display:block;height:3.5px;border-radius:2px;background:var(--gold)}
+.appicon i:nth-child(1){width:20px}.appicon i:nth-child(2){width:15px;margin-left:2px}.appicon i:nth-child(3){width:10px;margin-left:5px}
+.notif .meta{display:flex;justify-content:space-between;font-size:12.5px;color:var(--ink-3);text-transform:uppercase;letter-spacing:.3px}
+.notif .t{font-size:15px;font-weight:700;margin:2px 0 2px}
+.notif .b{font-size:14px;line-height:1.35;color:var(--ink-2)}
+
+.app{padding:150px 18px 0}
+.hdr{display:flex;justify-content:space-between;align-items:flex-end;margin:0 4px 12px}
+.hdr .name{font-size:24px;font-weight:700}.hdr .loc{font-size:14px;color:var(--ink-3)}
+.hdr .day{font-size:13px;color:var(--ink-3);text-align:right}
+.card{background:var(--surface);border-radius:20px;padding:16px;margin-bottom:12px;box-shadow:0 1px 2px rgba(0,0,0,.05)}
+.full{border:1.5px solid #F1C3BE}
+.pill{display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:700;padding:5px 10px;border-radius:999px}
+.pill.crit{background:var(--critical-soft);color:var(--critical)}
+.pill.good{background:var(--good-soft);color:var(--good)}
+.row{display:flex;justify-content:space-between;align-items:center}
+.full h2{font-size:21px;margin:10px 0 2px}.sub{font-size:13.5px;color:var(--ink-2)}
+.floor{margin-top:11px}
+.floor .lab{display:flex;justify-content:space-between;font-size:13px;margin-bottom:5px}
+.floor .lab span:last-child{font-weight:700}
+.track{height:8px;border-radius:4px;background:#EEF0EF;overflow:hidden}
+.track b{display:block;height:100%;border-radius:4px;background:var(--critical)}
+.alt .k{font-size:12px;text-transform:uppercase;letter-spacing:.4px;color:var(--ink-3);font-weight:700}
+.alt h3{font-size:18px;margin:6px 0 2px}
+.alt .btn{margin-top:12px;display:flex;gap:8px}
+.btn a{flex:1;text-align:center;font-size:14px;font-weight:700;padding:10px;border-radius:12px;background:var(--brand);color:#fff;text-decoration:none}
+.btn a.sec{background:var(--brand-soft);color:var(--brand-dark)}
+.times .t{display:flex;justify-content:space-between;font-size:14px;padding:6px 0;border-bottom:1px solid var(--line)}
+.times .t:last-child{border-bottom:0}
+.times .t span:nth-child(2){color:var(--ink-3)}
+.times .t.on{font-weight:700;color:var(--brand-dark)}
+.tabs{position:absolute;bottom:0;left:0;right:0;height:82px;background:rgba(255,255,255,.96);border-top:1px solid var(--line);
+  display:flex;justify-content:space-around;padding-top:12px;font-size:11px;color:var(--ink-3)}
+.tabs div{display:grid;justify-items:center;gap:4px}.tabs .on{color:var(--brand)}
+.tabs i{width:22px;height:22px;border-radius:6px;border:2px solid currentColor}
+.home{position:absolute;bottom:8px;left:50%;transform:translateX(-50%);width:140px;height:5px;border-radius:3px;background:var(--ink)}
+</style></head>
+<body>
+<div class="caption">
+  <div class="brand"><div class="mark"><i></i><i></i><i></i></div>Sufuf</div>
+  <h1>Know it's full<br>before you set off</h1>
+  <p>Live counts from the doorway camera tell worshippers when a masjid is at capacity for jamaa'ah, and point them to one nearby that still has space.</p>
+  <div class="note">Illustrative mockup. Masjids and figures are made up.</div>
+</div>
+<div class="stage">
+ <div class="phone"><div class="screen">
+  <div class="island"></div>
+  <div class="status"><span>12:21</span>
+    <span class="icons"><span class="bars"><b style="height:5px"></b><b style="height:8px"></b><b style="height:11px"></b><b style="height:14px"></b></span>
+    <span class="batt"><b></b></span></span></div>
+
+  <div class="notif">
+    <div class="appicon"><i></i><i></i><i></i></div>
+    <div style="flex:1">
+      <div class="meta"><span>Sufuf</span><span>now</span></div>
+      <div class="t">Masjid Al-Rahma is full for Jumu'ah</div>
+      <div class="b">All prayer halls are at capacity. Masjid Al-Noor, 0.6 miles away, has space for the 12:45 jamaa'ah.</div>
+    </div>
+  </div>
+
+  <div class="app">
+    <div class="hdr"><div><div class="name">Masjid Al-Rahma</div><div class="loc">Riverside</div></div>
+      <div class="day">Friday<br>Jumu'ah</div></div>
+
+    <div class="card full">
+      <div class="row"><span class="pill crit">&#9888; Full</span><span class="sub">Updated just now</span></div>
+      <h2>At capacity for 12:30 Jumu'ah</h2>
+      <div class="sub">612 of 620 places taken</div>
+      <div class="floor"><div class="lab"><span>Ground floor, main hall</span><span>100%</span></div><div class="track"><b style="width:100%"></b></div></div>
+      <div class="floor"><div class="lab"><span>First floor</span><span>99%</span></div><div class="track"><b style="width:99%"></b></div></div>
+      <div class="floor"><div class="lab"><span>Second floor, sisters' hall</span><span>97%</span></div><div class="track"><b style="width:97%"></b></div></div>
+    </div>
+
+    <div class="card alt">
+      <div class="row"><span class="k">Space nearby</span><span class="pill good">&#10003; 41% full</span></div>
+      <h3>Masjid Al-Noor, Hillview</h3>
+      <div class="sub">0.6 miles &middot; 12 min walk &middot; Jumu'ah at 12:45</div>
+      <div class="btn"><a>Directions</a><a class="sec">Notify me</a></div>
+    </div>
+
+    <div class="card times">
+      <div class="t"><span>Fajr</span><span>06:02</span><span>06:45</span></div>
+      <div class="t on"><span>Jumu'ah</span><span>11:56</span><span>12:30 &middot; 13:15</span></div>
+      <div class="t"><span>Asr</span><span>13:39</span><span>14:15</span></div>
+    </div>
+  </div>
+
+  <div class="tabs"><div class="on"><i></i>Masjids</div><div><i></i>Prayer times</div><div><i></i>Alerts</div><div><i></i>Settings</div></div>
+  <div class="home"></div>
+ </div></div>
+</div>
+</body></html>
