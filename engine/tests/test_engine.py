@@ -160,7 +160,38 @@ def test_backoff_is_capped(monkeypatch):
 def test_runs_a_clip_to_the_end(tmp_path):
     clip = make_clip(tmp_path / "clip.avi", frames=20)
     cfg = config.load(write_config(tmp_path, source_value=str(clip)))
-    assert run(cfg) == 20
+    assert run(cfg).frames == 20
+
+
+def make_vertical_clip(path, ys, size=(160, 240)):
+    """A white square whose centre follows `ys`, one frame per value."""
+    writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"MJPG"), 10, size)
+    for y in ys:
+        frame = np.zeros((size[1], size[0], 3), np.uint8)
+        frame[y - 10:y + 10, 70:90] = 255
+        writer.write(frame)
+    writer.release()
+    return path
+
+
+def bright_blobs(frame):
+    """Stand-in detector for the synthetic clips: bounding boxes of bright regions."""
+    gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+    _, mask = cv2.threshold(gray, 127, 255, cv2.THRESH_BINARY)
+    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    return [(x, y, x + w, y + h, 1.0) for x, y, w, h in map(cv2.boundingRect, contours)]
+
+
+def test_pipeline_counts_a_crossing_end_to_end(tmp_path):
+    # Line across the middle (y = 120); the config says inside is "right", the lower side.
+    up = list(range(220, 20, -8))
+    clip = make_vertical_clip(tmp_path / "up.avi", up + list(reversed(up)))
+    cfg = config.load(write_config(tmp_path, source_value=str(clip)))
+    events = []
+    result = run(cfg, detect=bright_blobs, on_event=events.append)
+    assert result.counts == {"in": 1, "out": 1}
+    assert [e.direction for e in events] == ["out", "in"]
+    assert len({e.track_id for e in events}) == 1
 
 
 def test_overlay_draws_line_boxes_and_tracks():
