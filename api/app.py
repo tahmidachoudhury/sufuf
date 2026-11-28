@@ -14,7 +14,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import AwareDatetime, BaseModel, Field, field_validator
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 log = logging.getLogger("sufuf.api")
@@ -60,11 +60,31 @@ create table if not exists resets (
 
 class CrossingEvent(BaseModel):
     direction: Literal["in", "out"]
-    timestamp: datetime
-    # One id per crossing, chosen by the camera (for example track id and frame
-    # number). Two people crossing on the same frame share a timestamp, so
+    # A time without an offset could be local time anywhere, so it is refused
+    # rather than guessed.
+    timestamp: AwareDatetime
+    # One id per crossing, chosen by the camera (a session id and a running
+    # number, never anything about the person). Two people crossing on the same frame share a timestamp, so
     # without it the second would be taken for a retry of the first.
     event_id: Optional[str] = Field(default=None, min_length=1, max_length=64)
+
+    @field_validator("timestamp", mode="before")
+    @classmethod
+    def written_out(cls, value):
+        # A number would be read as Unix seconds in UTC (20261128 is in 1970), so only text
+        # with its time zone written out is taken.
+        if not isinstance(value, str):
+            raise ValueError("timestamp must be ISO 8601 text with a time zone, for example 2026-11-28T12:30:05Z")
+        return value
+
+    @field_validator("timestamp")
+    @classmethod
+    def in_utc(cls, ts: datetime) -> datetime:
+        # For example 9999-12-31T23:59:59-01:00 is in the year 10000 in UTC.
+        try:
+            return ts.astimezone(timezone.utc)
+        except OverflowError:
+            raise ValueError("timestamp is out of range in UTC")
 
 
 class EventBatch(BaseModel):
@@ -85,8 +105,6 @@ def now_iso() -> str:
 
 def normalise(ts: datetime) -> str:
     """One spelling per instant, to the microsecond, so instants compare as text."""
-    if ts.tzinfo is None:
-        ts = ts.replace(tzinfo=timezone.utc)
     return ts.astimezone(timezone.utc).isoformat(timespec="microseconds").replace("+00:00", "Z")
 
 
@@ -142,6 +160,18 @@ def create_app(db_path: Optional[str] = None, camera_key: Optional[str] = None, 
     lock = threading.Lock()
 
     app = FastAPI(title="Sufuf API", version="1.0.0")
+
+    # Not an exception handler: Starlette runs that one outside CORSMiddleware,
+    # so a browser would see a CORS error instead of this body. Added before
+    # CORSMiddleware, so CORSMiddleware wraps it (the last added is outermost).
+    @app.middleware("http")
+    async def unexpected(request: Request, call_next):
+        try:
+            return await call_next(request)
+        except Exception:
+            log.exception("unexpected error")
+            return JSONResponse(status_code=500, content={"error": "internal_error"})
+
     # Any origin may call the API: a masjid's website reads the count, and the
     # engine may run in a browser page (#19). Writes still need a key, and keys
     # travel in a header, not a cookie, so another site cannot borrow them.
@@ -163,11 +193,6 @@ def create_app(db_path: Optional[str] = None, camera_key: Optional[str] = None, 
     async def http_error(_: Request, exc: StarletteHTTPException):
         code = str(exc.detail).lower().replace(" ", "_")
         return JSONResponse(status_code=exc.status_code, content={"error": code})
-
-    @app.exception_handler(Exception)
-    async def unexpected(_: Request, exc: Exception):
-        log.exception("unexpected error", exc_info=exc)
-        return JSONResponse(status_code=500, content={"error": "internal_error"})
 
     def require_key(*allowed: str):
         valid = [k for k in allowed if k]

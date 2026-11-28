@@ -1,2 +1,4 @@
 fastapi==0.115.6
 uvicorn==0.34.0
+# The models use Pydantic 2 features (AwareDatetime, validators).
+pydantic==2.14.4
